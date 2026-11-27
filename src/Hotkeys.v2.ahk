@@ -1,0 +1,626 @@
+﻿#Requires AutoHotkey v2.0
+#SingleInstance Force
+SendMode "Input"
+#UseHook
+
+; =============================================================
+;  OneHand — 鼠标优先输入
+;  目标：右手不动，左手可以插兜 / 脱离键盘
+;
+;  它不内置语音识别引擎，只做「扳机」：
+;  调用你已经在用的中文输入法（搜狗 / 微信）的语音功能。
+;  所以不需要换输入法、不需要 API Key、不需要下载模型。
+;
+;  为什么不支持讯飞（v1 明确排除，不是遗漏）：
+;    讯飞的 PC 语音快捷键是「点一下开始、再点一下结束」，且停顿五六秒就自动
+;    停录。自动停录后用户再点一次，toggle 语义直接失配 —— 本意是"结束"，
+;    实际开了新一段录音。脚本无法感知"它已经自己停了"，所以这个问题在
+;    我们的架构里无解。等讯飞支持长按说话再说。
+;    因此 v1 只支持两种交互模型：按住说话（搜狗右 Ctrl）、按住说话（微信
+;    Ctrl+Win）。两家都是 hold 语义，这是本项目能成立的前提。
+;
+;  按键映射：
+;    中键按住       IME 语音输入（按住说话）
+;    前进键单击     中文逗号「，」
+;    前进键双击     截图（微信在跑走微信，否则系统截图）
+;    前进键长按     换行（Shift+Enter，微信里不会误发）
+;    后退键单击     退格
+;    后退键长按     连续删除
+;
+;  两个侧键分工不同，劫持范围也不同：
+;    前进键 = 输入键，所有应用统一接管（浏览器里也能打逗号）
+;    后退键 = 删除键，浏览器 / 资源管理器里让位给原生 back
+;  这样浏览器刚需的「后退」保住了，而「前进」本来就是低频功能，
+;  拿它换「打逗号在所有地方都能用」，划算。
+;
+;  ⚠️ 长按发的是 Shift+Enter，不是裸 Enter。
+;     微信 / QQ / 钉钉里裸 Enter 是「直接发送消息」，
+;     语音输入还没说完就发出去是灾难。别改成 {Enter}。
+;
+;  ⚠️ 中键单击=回车的取舍：
+;     中键是"按下即发语音"，要做单击判定就必须延迟语音启动（约 120ms）。
+;     打开 MButtonToEnter 会明显感觉语音启动变钝，默认关闭。
+; =============================================================
+
+; ==================== 语音输入：要发给输入法的键 ====================
+; OneHand 不内置语音引擎，它只是替你按「你自己输入法的语音快捷键」。
+; 所以这里必须填成你当前输入法的真实快捷键，否则按中键不会有任何反应。
+;
+; 去哪看真实值：输入法状态栏右键 -> 属性设置 / 设置中心 -> 快捷键 -> 语音输入
+;
+; ⚠️ 别抄别人的值。各家输入法的语音快捷键完全不同，而且互相抢占：
+;    微信输入法把 Ctrl+Win 注册成了全局热键，所以发这个组合会把输入法
+;    强行切回微信输入法，不管你现在用的是哪一个。这就是把它换掉的原因。
+;
+; 两种触发方式，二选一：
+;
+;   "hold"   按住说话。按下发 VoiceKeyDown，松开发 VoiceKeyUp。
+;            注意：按住期间修饰键一直处于按下状态，此时点击鼠标等于
+;            Ctrl+点击（可能在新标签页打开链接），滚轮等于缩放。
+;            说话时别乱动鼠标。
+;
+;   "toggle" 按一下开始、再按一下结束。每次按下中键发一次 VoiceKeyTap。
+;            更安全（不长时间按住修饰键），但需要输入法的语音快捷键本身
+;            就是「切换」语义。
+; ==================== 配置区 ====================
+; 搜狗拼音的语音输入有两种唤起方式（实测，2026-11）：
+;   a) 右 Ctrl 单键      <- 本脚本默认用这个
+;   b) 左 Ctrl + Space
+;
+; 为什么选 a 不选 b：Ctrl+Space 是 Windows 历史悠久的「切换输入法」热键，
+; 容易和系统行为撞车；右 Ctrl 单键没这个包袱，也不需要组合键的时间判定。
+VoiceMode    := "hold"
+VoiceKeyDown := "{RCtrl down}"    ; 按住右 Ctrl 说话
+VoiceKeyUp   := "{RCtrl up}"      ; 必须和上面成对（左 Ctrl 就都写 L）
+VoiceKeyTap  := "^{Space}"        ; 仅 VoiceMode = "toggle" 时使用（左 Ctrl+Space）
+
+; ---- 如果你想改用 b) 左 Ctrl + Space，把上面三行换成： ----
+; VoiceMode   := "toggle"
+; VoiceKeyTap := "^{Space}"
+;
+; ---- 如果搜狗的右 Ctrl 是「点一下开始、再点一下结束」而不是按住，用这个： ----
+; VoiceMode   := "toggle"
+; VoiceKeyTap := "{RCtrl}"
+;
+; ⚠️ hold 模式按住期间右 Ctrl 一直按着，此时点鼠标等于 Ctrl+点击
+;    （链接可能在新标签页打开）。说话时别乱点。
+;    用 toggle 模式就没有这个问题。
+;
+; ⚠️ 下面三行只在「语音键 = 自定义」时生效。
+;    如果托盘菜单里选了搜狗 / 微信，启动时会被预设覆盖 —— 这是故意的，
+;    因为大多数用户不会去编辑源码，让他们点菜单更现实。想用自己写的值，
+;    就在托盘菜单里选「自定义」。
+
+MButtonToEnter := false     ; true = 中键单击发 Shift+Enter（语音启动会延迟 120ms）
+DoubleClickMs  := 350       ; 双击判定窗口（毫秒）
+LongPressMs    := 300       ; 前进键长按判定（毫秒）
+gPaused        := false     ; 暂停状态。必须定义在所有 #HotIf 之前
+
+; 记住用户选的语音键预设，写在脚本同目录，重装不丢。
+; 用 UTF-8 纯文本而不是 AHK 自带的 IniWrite —— 后者新建文件时会写成 UTF-16，
+; 用户拿记事本打开是一堆怪字符，出问题时也没法直接贴给我看。
+IniPath := A_ScriptDir "\OneHand.ini"
+
+; 预置项。只列实测过的值 —— 填错的表现是"按中键毫无反应"，用户会以为软件坏了。
+; v1 只放 hold 语义的两家。讯飞是 toggle + 自动停录，脚本治不了，已排除。
+VoicePresetList := [
+    ["sogou",   "搜狗拼音（右 Ctrl）"],
+    ["wechat",  "微信输入法（Ctrl+Win）"],
+    ["custom",  "自定义（用配置区的值）"]
+]
+
+; 备份配置区的原始值，供托盘菜单「自定义」还原
+SrcVoiceMode := VoiceMode
+SrcVoiceDown := VoiceKeyDown
+SrcVoiceUp   := VoiceKeyUp
+SrcVoiceTap  := VoiceKeyTap
+
+; ---- 按保存的预设初始化语音键（必须在 SetupTray 之前，菜单才能显示正确勾选）----
+gVoiceMenu := ""
+gVoicePreset := LoadVoicePreset()
+ApplyVoicePreset(gVoicePreset)
+
+; ---- 托盘图标与菜单 ----
+SetupTray()
+
+; ---- 收编旧脚本实例 ----
+; 改名遗留：老版本叫 VibeMouse.ahk，不关掉会和新实例同时挂钩，打两个逗号
+CloseLegacyScript("VibeMouse.ahk")
+CloseLegacyScript("WeChatVoice.ahk")
+
+; ==================== 功能 1：中键语音 ====================
+; 暂停时整段失效，中键恢复原生滚动
+#HotIf !gPaused
+MButton:: {
+    global MButtonToEnter, VoiceMode, VoiceKeyDown, VoiceKeyUp, VoiceKeyTap
+
+    if MButtonToEnter {
+        ; 120ms 内松开 = 单击 -> 换行（Shift+Enter，微信里不误发）
+        if KeyWait("MButton", "T0.12") {
+            Send "+{Enter}"
+            return
+        }
+    }
+
+    ; 按一下切换：发一次完整的按键组合，开始 / 结束各一次
+    if (VoiceMode = "toggle") {
+        Send VoiceKeyTap
+        return
+    }
+
+    ; 按住说话：按下发快捷键，松开发结束键
+    Send VoiceKeyDown
+    KeyWait "MButton"
+    Send VoiceKeyUp
+}
+#HotIf
+
+; ==================== 功能 2：截图 ====================
+;   "auto"    微信在跑就用微信，否则系统截图（默认）
+;   "wechat"  强制走微信（和 IM 打通，截完能直接拖进聊天窗口）
+;   "system"  只用系统截图
+;
+; 只调度用户系统上已有的截图能力，不绑定任何第三方商业软件。
+; 原因不是"不做广告"，而是三条硬约束：
+;   1. 绑定别人的私有接口 = 对方改版你就坏，且你无法修
+;   2. 程序去枚举并自动拉起另一家厂商的 exe，是杀软的高危特征
+;   3. 引用商业软件名容易被视为背书或关联，开源项目没必要背这个
+;
+; ⚠️ 这里故意不注册 Alt+A 热键。
+;    微信自己全局占用 Alt+A，你再注册就会互相拦截，甚至 Send 递归。
+;    键盘入口交给微信/系统原生的快捷键，本脚本只管鼠标。
+ShotBackend    := "auto"
+WeChatShotKey  := "!a"      ; 微信截图快捷键，如果你在微信里改过，这里同步改
+
+; 鼠标入口：前进键双击（在下方 XButton2 内处理）
+DoShot() {
+    global ShotBackend, WeChatShotKey
+
+    backend := (ShotBackend = "auto") ? DetectShotBackend() : ShotBackend
+
+    if (backend = "wechat") {
+        ; 微信没在跑时，Alt+A 会被前台程序吃掉，触发别的功能（比如编辑器菜单）
+        if !IsWeChatRunning() {
+            Send "#+s"
+            return
+        }
+        Send WeChatShotKey
+        return
+    }
+
+    Send "#+s"
+}
+
+; 老版微信 WeChat.exe，4.x 改名 Weixin.exe，两个都要认
+IsWeChatRunning() {
+    return ProcessExist("WeChat.exe") || ProcessExist("Weixin.exe")
+}
+
+; 只有两层：微信（在跑）-> 系统截图。
+DetectShotBackend() {
+    return IsWeChatRunning() ? "wechat" : "system"
+}
+
+; ==================== 功能 3：鼠标侧键 ====================
+; 两个侧键分工不同，所以劫持条件也不同：
+;
+;   前进键 = 输入键  -> 所有应用统一接管，浏览器里也照打不误
+;   后退键 = 删除键  -> 浏览器/资源管理器里让位给原生 back
+;
+; 为什么这么分：浏览器的「后退」是刚需（用鼠标侧键的频率极高），
+; 「前进」低频得多。用一个低频的原生功能换「打逗号在所有地方都能用」，
+; 这笔交易划算。而且它让两个键有了清晰的专职，好记。
+
+; ---- 前进键：输入键，全局接管 ----
+#HotIf !gPaused
+
+; 前进键(XButton2)：
+;   单击 -> 中文逗号「，」
+;   双击 -> 截图（先把单击打出的逗号删掉，所以零延迟、零副作用）
+;   长按 -> 换行（Shift+Enter，微信里不会误发消息）
+XButton2:: {
+    static lastPress := 0
+    global DoubleClickMs, LongPressMs
+
+    now := A_TickCount
+    if (now - lastPress < DoubleClickMs) {
+        lastPress := 0
+        Send "{Backspace}"          ; 撤掉第一次单击打出的「，」
+        DoShot()                     ; 双击 -> 截图
+        return
+    }
+    lastPress := now
+
+    if KeyWait("XButton2", "T" LongPressMs / 1000) {
+        SendText "，"                ; 单击 -> 中文逗号
+    } else {
+        lastPress := 0               ; 长按后清空，避免松开立刻单击被误判成双击
+        Send "+{Enter}"              ; 长按 -> 换行（不是回车，微信里不会发出去）
+        KeyWait "XButton2"
+    }
+}
+#HotIf
+
+; ---- 后退键：删除键，浏览器里让位给原生 back ----
+#HotIf !gPaused && ShouldHijackBackButton()
+
+; 后退键(XButton1)：单击退格，按住连删
+XButton1:: {
+    Send "{Backspace}"
+    Sleep 300
+    Loop 120 {
+        if !GetKeyState("XButton1", "P")
+            break
+        Send "{Backspace}"
+        Sleep 50
+    }
+}
+
+; 结束条件劫持区
+#HotIf
+
+; ==================== 工具函数 ====================
+
+; ---- 托盘 ----
+
+SetupTray() {
+    ico := FindIcon()
+    if (ico != "")
+        TraySetIcon(ico)
+    A_IconTip := "OneHand - 鼠标优先输入"
+
+    A_TrayMenu.Delete()
+
+    ; 语音键子菜单：换输入法不用改源码，点一下就行
+    vm := Menu()
+    for pair in VoicePresetList
+        vm.Add(pair[2], SetVoicePreset.Bind(pair[1]))
+    global gVoiceMenu
+    gVoiceMenu := vm
+
+    A_TrayMenu.Add("语音键(&V)", vm)
+    A_TrayMenu.Add("测试语音触发(&T)", TestVoiceKey)
+    A_TrayMenu.Add()
+    A_TrayMenu.Add("暂停 / 恢复(&P)", TogglePause)
+    A_TrayMenu.Add("编辑配置(&C)", (*) => Edit())
+    A_TrayMenu.Add("重载(&R)", (*) => Reload())
+    A_TrayMenu.Add("使用说明(&H)", ShowHelp)
+    A_TrayMenu.Add("诊断当前窗口(&D)", ShowDiag)
+    A_TrayMenu.Add()
+    A_TrayMenu.Add("退出(&X)", (*) => ExitApp())
+
+    RefreshVoiceMenu()
+    SetTimer(RefreshTrayIcon, 60000)   ; 每分钟检查任务栏主题，变了就换图标
+}
+
+; ==================== 语音键预设（实际应用逻辑） ====================
+ApplyVoicePreset(name) {
+    global VoiceMode, VoiceKeyDown, VoiceKeyUp, VoiceKeyTap
+    global SrcVoiceMode, SrcVoiceDown, SrcVoiceUp, SrcVoiceTap
+
+    if (name = "sogou") {
+        VoiceMode := "hold"
+        VoiceKeyDown := "{RCtrl down}"
+        VoiceKeyUp := "{RCtrl up}"
+        VoiceKeyTap := "^{Space}"
+        return
+    }
+    if (name = "wechat") {
+        ; ⚠️ Ctrl+Win 是微信输入法注册的全局热键，会把输入法强行切回微信。
+        ;    非微信用户选了它，就会复现"输入法被劫持"的现象。菜单里保留这一项
+        ;    是因为确实有微信用户需要它，但默认值不能是它。
+        VoiceMode := "hold"
+        VoiceKeyDown := "{LCtrl down}{LWin down}"
+        VoiceKeyUp := "{LWin up}{LCtrl up}"
+        VoiceKeyTap := "^{Space}"
+        return
+    }
+    ; 没有 iflytek 分支是故意的。讯飞是「点一下开始 / 再点一下结束」，且停顿
+    ; 五六秒自动停录 —— toggle 状态必然失配，我们的 hold 模型套不上。
+    ; 老 ini 里残留的 iflytek 已在 LoadVoicePreset 里归一化成搜狗，不会走到这。
+
+    ; "custom" 或任何未知值：还原配置区里写的
+    VoiceMode := SrcVoiceMode
+    VoiceKeyDown := SrcVoiceDown
+    VoiceKeyUp := SrcVoiceUp
+    VoiceKeyTap := SrcVoiceTap
+}
+
+SetVoicePreset(name, *) {
+    global gVoicePreset
+    ApplyVoicePreset(name)
+    gVoicePreset := name
+    SaveVoicePreset(name)
+    RefreshVoiceMenu()
+}
+
+; 读写配置用纯文本 key=value，UTF-8。见配置区关于为什么不用 IniWrite 的说明。
+; 读到的值必须过一遍白名单 —— 菜单的勾选状态依赖它。历史值（比如已移除的
+; iflytek）留在这里会被原样返回，导致菜单一项都不打勾。归一化在入口做。
+LoadVoicePreset() {
+    global IniPath, VoicePresetList
+    default := "sogou"
+    raw := default
+    try {
+        if FileExist(IniPath) {
+            content := FileRead(IniPath, "UTF-8")
+            if RegExMatch(content, "im)^\s*preset\s*=\s*(\w+)", &m)
+                raw := m[1]
+        }
+    }
+    for pair in VoicePresetList {
+        if (pair[1] = raw)
+            return raw
+    }
+    ; 不在列表里（含已移除的 iflytek）→ 回到默认。
+    ; 不用回写 ini：归一化是幂等的，下次启动同样走到这里，没必要多做一次磁盘写。
+    return default
+}
+
+SaveVoicePreset(name) {
+    global IniPath
+    try {
+        ; 用 UTF-8-RAW：不写 BOM。带 BOM 的话首行 `preset=` 前面的 BOM
+        ; 不是空白字符，LoadVoicePreset 的正则会匹配不到，静默回退默认值。
+        f := FileOpen(IniPath, "w", "UTF-8-RAW")
+        f.Write("preset=" . name . "`r`n")
+        f.Close()
+    }
+}
+
+RefreshVoiceMenu() {
+    global gVoiceMenu, gVoicePreset, VoicePresetList
+    if !gVoiceMenu
+        return
+    for pair in VoicePresetList {
+        try gVoiceMenu.Uncheck(pair[2])
+        if (pair[1] = gVoicePreset) {
+            try gVoiceMenu.Check(pair[2])
+        }
+    }
+}
+
+; 托盘图标要跟「任务栏主题」走，不是「应用主题」。
+; 这两个值分开存在注册表里，很多人搞错，结果深色系统配浅色窗口时图标还是黑的。
+IsTaskbarLight() {
+    try
+        return RegRead("HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "SystemUsesLightTheme") = 1
+    catch
+        return true
+}
+
+RefreshTrayIcon(*) {
+    static lastState := -1
+    global gPaused
+    ; 把「主题」和「暂停」编进同一个状态值，任一变化都重设图标
+    state := (IsTaskbarLight() ? 1 : 0) + (gPaused ? 2 : 0)
+    if (state = lastState)
+        return
+    lastState := state
+    ico := FindIcon(gPaused)
+    if (ico != "")
+        TraySetIcon(ico)
+}
+
+TogglePause(*) {
+    global gPaused
+    gPaused := !gPaused
+
+    ; 这里刻意不用 Suspend()。
+    ; Suspend 会在内部异步重建托盘图标，把我们设的自定义图标覆盖成内置绿色 H，
+    ; 而且是延后发生的，Suspend 之后紧跟 TraySetIcon 也压不住。
+    ; 改用 #HotIf 条件控制热键是否生效，图标和 tooltip 完全自己掌握。
+    ico := FindIcon(gPaused)
+    if (ico != "")
+        TraySetIcon(ico)
+
+    A_IconTip := gPaused ? "OneHand（已暂停）" : "OneHand - 鼠标优先输入"
+}
+
+ShowHelp(*) {
+    txt := "OneHand — 鼠标优先输入`n`n"
+        . "【前进键】标点 + 截图，所有应用通用`n"
+        . "  单击      逗号「，」`n"
+        . "  双击      截图`n"
+        . "  长按      换行（Shift+Enter，微信里不会误发）`n`n"
+        . "【后退键】删除键`n"
+        . "  单击      退格`n"
+        . "  长按      连删`n"
+        . "  浏览器 / 资源管理器里保留原生「后退」，不打退格`n"
+        . "  想让它在浏览器里也打退格，把 BrowserBackButton 改成 always`n`n"
+        . "【中键】按住说话（调用你输入法自己的语音功能）`n"
+        . "  换输入法：托盘菜单 -> 语音键 -> 选你的输入法，立刻生效并记住`n"
+        . "  支持搜狗拼音、微信输入法（都是按住说话）`n"
+        . "  没反应：先点「测试语音触发」，再核对输入法设置里的真实快捷键`n`n"
+        . "暂不支持讯飞：它是点一下开始、再点一下结束，`n"
+        . "  且停顿五六秒自动停录，状态会错乱。等它支持按住说话再说。`n`n"
+        . "截图后端：微信（在跑）→ 系统截图`n"
+        . "键盘截图仍用微信自己的 Alt+A，本脚本不占用该热键。`n`n"
+        . "Win+Shift+F12  诊断当前窗口（看后退键与语音触发配置）`n`n"
+        . "右键菜单可暂停：玩游戏、用 CAD 时先暂停，否则侧键会被劫持。"
+    MsgBox txt, "OneHand", "Icon"
+}
+
+FindIcon(paused := false) {
+    base := IsTaskbarLight() ? "icon-light" : "icon-dark"
+
+    ; 三个候选目录：部署后的 Scripts\（图标在旁边）、仓库里直接跑 src\（图标在 ..\assets\）
+    dirs := [A_ScriptDir "\assets\", A_ScriptDir "\", A_ScriptDir "\..\assets\"]
+
+    ; 优先取对应状态的图标
+    if (paused) {
+        for d in dirs {
+            if FileExist(d base "-paused.ico")
+                return d base "-paused.ico"
+        }
+    }
+
+    for d in dirs {
+        if FileExist(d base ".ico")
+            return d base ".ico"
+    }
+
+    ; 没找到主题版就退回旧文件
+    for d in dirs {
+        if FileExist(d "icon.ico")
+            return d "icon.ico"
+    }
+    return ""
+}
+
+; ==================== 侧键劫持判断 ====================
+
+; ⚠️ Map 的键区分大小写，这里全部小写，比较前把进程名也转小写。
+; 踩过：写 "notepad.exe" 匹配不到实际的 "Notepad.exe"，功能静默失效。
+
+; 强制接管：这些是 Electron / 自绘光标的应用，拿不到系统 caret，
+; 但用户明确要在里面输入。
+SideButtonForceList := Map(
+    "code.exe",     1,
+    "code - insiders.exe", 1,
+    "wechat.exe",   1,
+    "weixin.exe",   1,
+    "wechatappex.exe", 1,
+    "typora.exe",   1,
+    "winword.exe",  1,
+    "notepad.exe",  1,
+    "obsidian.exe", 1,
+    "wps.exe",      1,
+    "et.exe",       1,
+    "wpp.exe",      1
+)
+
+; 放行名单：这些应用的「后退键」有原生高频用途（浏览器回到上一页、文件管理器向上）。
+;
+; ⚠️ 为什么这里不做「焦点在输入框就接管」的判断：
+;    浏览器（Chromium/Edge/Firefox）的文本光标由渲染进程自己画，
+;    UI 线程没有 Win32 caret，GetGUIThreadInfo 永远返回 0。
+;    可行的替代是 UI Automation 查焦点元素类型，但那是每次按键一次跨进程
+;    COM 调用，会触发 Chromium 懒加载无障碍树（页面变卡），且任一家浏览器
+;    不配合就静默失效——放在「一按鼠标就出事」的路径上不划算。
+;
+;    结论：浏览器里保住原生 back，想要接管的自己改 BrowserBackButton。
+;
+; 注意：这个名单只影响「后退键」。前进键是全局输入键，不受这里管辖。
+BrowserBackButton := "native"   ; "native" = 浏览器里后退键走原生 back | "always" = 一律打退格
+
+SideButtonPassList := Map(
+    "chrome.exe",   1,
+    "msedge.exe",   1,
+    "firefox.exe",  1,
+    "360se.exe",    1,
+    "360chrome.exe", 1,
+    "qqbrowser.exe", 1,
+    "explorer.exe", 1
+)
+
+ShouldHijackBackButton() {
+    global SideButtonForceList, SideButtonPassList, BrowserBackButton
+
+    try
+        name := StrLower(WinGetProcessName("A"))
+    catch
+        return false
+
+    if SideButtonForceList.Has(name)
+        return true
+
+    if SideButtonPassList.Has(name) {
+        if (BrowserBackButton = "always")
+            return true
+        ; caret 非 0 才接管。对 Chromium 恒为 0（拿不到），
+        ; 但对 IE 内核的老应用和少数自绘应用仍然有效，留着不吃亏。
+        return GetCaretHwnd() != 0
+    }
+
+    ; 未知应用默认接管——宁可多管，也不要让功能静默失效
+    return true
+}
+
+; 取前台窗口的插入光标句柄。非 0 说明当前位置有 caret，即可输入。
+; GUITHREADINFO（64 位）布局，共 72 字节：
+;   cbSize 0 | flags 4 | hwndActive 8 | hwndFocus 16
+;   hwndCapture 24 | hwndMenuOwner 32 | hwndMoveSize 40
+;   hwndCaret 48 | rcCaret 56
+GetCaretHwnd() {
+    try {
+        hwnd := DllCall("GetForegroundWindow", "Ptr")
+        if !hwnd
+            return 0
+
+        pid := 0
+        tid := DllCall("GetWindowThreadProcessId", "Ptr", hwnd, "UInt*", &pid, "UInt")
+        if !tid
+            return 0
+
+        buf := Buffer(72, 0)
+        NumPut("UInt", 72, buf, 0)
+
+        if !DllCall("GetGUIThreadInfo", "UInt", tid, "Ptr", buf)
+            return 0
+
+        return NumGet(buf, 48, "Ptr")
+    } catch {
+        return 0
+    }
+}
+
+; 诊断：托盘菜单入口，不依赖键盘（F12 系各种驱动都在抢）
+ShowDiag(*) {
+    global BrowserBackButton, VoiceMode, VoiceKeyDown, VoiceKeyUp, VoiceKeyTap, gVoicePreset
+    name := "(取不到)"
+    try name := WinGetProcessName("A")
+    caret := GetCaretHwnd()
+    back := ShouldHijackBackButton()
+    voice := (VoiceMode = "toggle") ? VoiceKeyTap : (VoiceKeyDown . " / " . VoiceKeyUp)
+    txt := "窗口进程：" name
+        . "`ncaret 句柄：" caret
+        . "`n前进键：一律接管（，/ 长按换行 / 双击截图）"
+        . "`n后退键：" (back ? "接管（退格 / 连删）" : "放行（原生 back，不打退格）")
+        . "`n浏览器后退键模式：" BrowserBackButton
+        . "`n语音键预设：" gVoicePreset
+        . "`n语音触发（" VoiceMode "）：" voice
+        . "`n`ncaret 恒为 0 且进程是浏览器时，说明是 Chromium 系"
+        . "（光标由渲染进程绘制，Win32 拿不到），属正常现象。"
+    MsgBox txt, "OneHand 诊断", "Icon"
+}
+
+; 测试语音触发：直接按一遍你在配置区填的快捷键，不用真的按住中键。
+; 用来快速验证「这个组合到底是不是当前输入法的语音快捷键」。
+TestVoiceKey(*) {
+    global VoiceMode, VoiceKeyDown, VoiceKeyUp, VoiceKeyTap
+    if (VoiceMode = "toggle") {
+        Send VoiceKeyTap
+        Sleep 150
+        Send VoiceKeyTap      ; 开了立刻关，避免一直录
+        txt := "已发送：" . VoiceKeyTap . "`n`n"
+            . "语音窗口有反应 = 配置正确。`n"
+            . "毫无反应 = 这个组合不是当前输入法的语音快捷键，"
+            . "去「输入法设置 → 快捷键 → 语音输入」核对。"
+        MsgBox txt, "OneHand 测试语音触发", "Icon"
+        return
+    }
+    Send VoiceKeyDown
+    Sleep 1500
+    Send VoiceKeyUp
+    txt := "已按住 1.5 秒后松开。`n`n"
+        . "按下：" . VoiceKeyDown . "`n"
+        . "松开：" . VoiceKeyUp . "`n`n"
+        . "语音窗口有反应 = 配置正确。`n"
+        . "毫无反应 = 换成另一种唤起方式，"
+        . "或去「输入法设置 → 快捷键 → 语音输入」核对真实值。"
+    MsgBox txt, "OneHand 测试语音触发", "Icon"
+}
+
+#+F12:: ShowDiag()
+
+CloseLegacyScript(scriptName) {
+    DetectHiddenWindows true
+    for hwnd in WinGetList("ahk_class AutoHotkey") {
+        title := WinGetTitle("ahk_id " hwnd)
+        if (InStr(title, scriptName) && !InStr(title, A_ScriptName)) {
+            PostMessage 0x111, 65405, , , "ahk_id " hwnd
+            Sleep 200
+        }
+    }
+}

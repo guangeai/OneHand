@@ -1,0 +1,16 @@
+* text=auto
+
+# AHK / PowerShell / batch 一律 CRLF。
+# 注意：不要设 working-tree-encoding —— 本项目的 .ahk / .ps1 是 UTF-8 with BOM，
+# 让 git 去转编码有丢 BOM 的风险，而 BOM 丢了用户用记事本编辑后就会变成 ANSI，中文全乱。
+*.ahk  text eol=crlf
+*.ps1  text eol=crlf
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+
+# 图标是二进制，禁止任何换行转换
+*.ico binary
+*.png binary
+
+# 文档用 LF，GitHub 显示更干净
+*.md   text eol=lf

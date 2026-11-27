@@ -1,0 +1,16 @@
+# 用户本地配置（每人自己生成，不进仓库）
+OneHand.ini
+*.ini
+
+# 开发/调试产物
+spike/_check/
+spike/*.log
+*.bak
+*.disabled
+
+# WorkBuddy 项目数据（记忆、会话）
+.workbuddy/
+
+# 系统
+Thumbs.db
+desktop.ini
