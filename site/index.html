@@ -94,6 +94,14 @@
     font-size:20px;color:var(--muted);line-height:1.6;
   }
   .cover .kick b{color:var(--ink);font-weight:800}
+  .dl{margin-top:24px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;max-width:560px}
+  .dl a{
+    display:inline-block;text-decoration:none;font-size:16px;font-weight:700;
+    padding:13px 26px;border-radius:999px;border:1px solid var(--blue);
+    background:var(--blue);color:#fff;
+  }
+  .dl a.ghost{background:transparent;color:var(--blue);border-color:var(--blue-line)}
+  .dl .note{font-size:13px;color:var(--faint);line-height:1.5}
 
   /* ---------- 2 两个理由 ---------- */
   .two{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:24px;flex:1}
@@ -296,6 +304,11 @@
           <span class="tag">零配置</span>
         </div>
         <div class="kick"><b>不造语音引擎</b>，只造扳机。</div>
+        <div class="dl">
+          <a href="https://github.com/guangeai/OneHand/releases/download/v1.2.0/OneHand-v1.2.exe">下载 OneHand.exe · 1.5MB</a>
+          <a class="ghost" href="https://github.com/guangeai/OneHand">GitHub 源码</a>
+          <span class="note">单文件，免安装，不用装 AutoHotkey。<br>请在电脑上打开；手机下载不了 exe。</span>
+        </div>
       </div>
       <div class="cover-right">
         <svg class="cover-mark" viewBox="0 0 140 140" fill="none" aria-label="OneHand 图标">
