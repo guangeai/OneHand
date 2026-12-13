@@ -109,8 +109,8 @@ IniPath := A_ScriptDir "\OneHand.ini"
 ; 预置项。只列实测过的值 —— 填错的表现是"按中键毫无反应"，用户会以为软件坏了。
 ; v1 只放 hold 语义的两家。讯飞是 toggle + 自动停录，脚本治不了，已排除。
 VoicePresetList := [
-    ["sogou",   "搜狗拼音（右 Ctrl）"],
     ["wechat",  "微信输入法（Ctrl+Win）"],
+    ["sogou",   "搜狗拼音（右 Ctrl）"],
     ["custom",  "自定义（用配置区的值）"]
 ]
 
@@ -348,7 +348,10 @@ SetVoicePreset(name, *) {
 ; iflytek）留在这里会被原样返回，导致菜单一项都不打勾。归一化在入口做。
 LoadVoicePreset() {
     global IniPath, VoicePresetList
-    default := "sogou"
+    ; 默认给微信输入法（Ctrl+Win）。理由：作者本人日常用微信，开箱即用比理论最优
+    ; 更重要。代价是没装微信输入法的人按中键会没反应 —— 去托盘「语音键」换一家即可，
+    ; 见 README「已知代价」。
+    default := "wechat"
     raw := default
     try {
         if FileExist(IniPath) {
