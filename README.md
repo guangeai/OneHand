@@ -53,17 +53,25 @@ Windows 小工具。**不换输入法、不配 API、不装模型**——用鼠�
 
 ## 安装
 
-**前置**：AutoHotkey v2。没有的话：
+**前置**：AutoHotkey v2 —— **不用自己装**。
+
+下载本仓库 → 解压 → 双击 `install\setup-startup.bat`。
+
+脚本会按顺序做：
+
+1. 找现有的 AutoHotkey v2（`%LOCALAPPDATA%` / `Program Files` / `Program Files (x86)` / Scoop / `PATH` 都查）。
+2. 找不到就跑 `winget install AutoHotkey.AutoHotkey` 替你装（会弹一次 UAC 授权框，点「是」）。
+3. 把 `src\Hotkeys.v2.ahk` 和图标复制到 `%USERPROFILE%\Scripts\`、创建开机自启项、启动它。
+
+装完托盘应该出现一个蓝色鼠标图标（深色任务栏是白色）。
+
+**如果双击没反应或报错**：看同目录下的 `install-log.txt`，全过程都记在里面。仍然搞不定就开一个 PowerShell 手动跑：
 
 ```powershell
 winget install AutoHotkey.AutoHotkey
 ```
 
-或者去 [autohotkey.com](https://www.autohotkey.com/) 下载 v2 安装包。
-
-**然后**：下载本仓库 → 解压 → 双击 `install\setup-startup.bat`。
-
-脚本会做三件事：把 `src\Hotkeys.v2.ahk` 和图标复制到 `%USERPROFILE%\Scripts\`、创建开机自启项、启动它。装完托盘应该出现一个蓝色鼠标图标（深色任务栏是白色）。
+装完再双击一次 `install\setup-startup.bat`。
 
 **卸载**：托盘右键退出 → 删除启动文件夹里的 `OneHand.lnk` → 删除 `%USERPROFILE%\Scripts\OneHand.ahk`。
 

@@ -1,12 +1,17 @@
 * text=auto
 
-# AHK / PowerShell / batch 一律 CRLF。
+# AHK / PowerShell 一律 CRLF（存 LF、检出 CRLF 没问题，AHK 和 PowerShell 都吃 LF）。
 # 注意：不要设 working-tree-encoding —— 本项目的 .ahk / .ps1 是 UTF-8 with BOM，
 # 让 git 去转编码有丢 BOM 的风险，而 BOM 丢了用户用记事本编辑后就会变成 ANSI，中文全乱。
 *.ahk  text eol=crlf
 *.ps1  text eol=crlf
-*.bat  text eol=crlf
-*.cmd  text eol=crlf
+
+# 批处理必须「仓库里就是 CRLF」。
+# 原因：cmd.exe 不认 LF-only 的 .bat（双击直接没反应）。
+# 若设成 text eol=crlf，仓库里存的是 LF，用户从 GitHub 下载 ZIP 拿到的是 LF —— 又会坏。
+# 所以标记为 -text，按原字节存放，下载解压后就是 CRLF。
+*.bat  -text
+*.cmd  -text
 
 # 图标是二进制，禁止任何换行转换
 *.ico binary

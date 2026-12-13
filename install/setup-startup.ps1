@@ -6,6 +6,15 @@
 
 $ErrorActionPreference = "Stop"
 
+# 全程录一份日志。窗口如果闪退，用户能从 setup-startup.bat 同目录的 install-log.txt
+# 看出卡在哪一步——"双击没反应"最难排查的就是没有任何痕迹。
+try {
+    Start-Transcript -Path (Join-Path $PSScriptRoot "install-log.txt") -Force | Out-Null
+    $transcriptOn = $true
+} catch {
+    $transcriptOn = $false   # 受限环境（某些企业策略）会禁用转录，不影响主流程
+}
+
 $projRoot   = Split-Path -Parent $PSScriptRoot   # install\ 的上一级 = 项目根
 $srcScript  = Join-Path $projRoot "src\Hotkeys.v2.ahk"
 $destDir    = Join-Path $env:USERPROFILE "Scripts"
@@ -37,16 +46,48 @@ $ahk = Find-Ahk
 
 Write-Host "=== OneHand 安装 ===" -ForegroundColor Cyan
 
-# ---------- 1. 前置检查 ----------
+# ---------- 1. 前置检查：缺 AutoHotkey 就自动装 ----------
+# 只甩一句"请自己去装"是最差的设计：用户看到红字就关窗口，然后说这软件没用。
+# 用户手动开命令行跑一遍 winget 就能成，说明机器条件是够的，缺的只是我们没替他按下去。
 if (-not $ahk -or -not (Test-Path $ahk)) {
-    Write-Host "找不到 AutoHotkey v2（v1 不行，必须是 v2）。" -ForegroundColor Red
-    Write-Host ""
-    Write-Host "请先安装，任选一种：" -ForegroundColor Yellow
-    Write-Host "  winget install AutoHotkey.AutoHotkey"
-    Write-Host "  或去 https://www.autohotkey.com/ 下载 v2 安装包"
-    exit 1
+    Write-Host "未检测到 AutoHotkey v2，尝试自动安装..." -ForegroundColor Yellow
+
+    $wg = Get-Command winget -ErrorAction SilentlyContinue
+    if ($wg) {
+        Write-Host "执行: winget install --id AutoHotkey.AutoHotkey"
+        Write-Host "（可能会弹 UAC 授权框，点「是」；也可能要等一两分钟）"
+        try {
+            # 不加 --silent：让 winget 自己显示进度，用户才知道它没卡死
+            & winget install --id AutoHotkey.AutoHotkey --accept-package-agreements --accept-source-agreements
+        } catch {
+            Write-Host "winget 调用失败：$($_.Exception.Message)" -ForegroundColor Red
+        }
+        Write-Host ""
+        Write-Host "重新探测安装位置..."
+        # 安装器可能还在收尾，重试几次再下结论，别过早判失败
+        for ($i = 1; $i -le 6; $i++) {
+            Start-Sleep -Seconds 2
+            $ahk = Find-Ahk
+            if ($ahk -and (Test-Path $ahk)) { break }
+        }
+    } else {
+        Write-Host "本机没有 winget（旧系统或精简版），只能手动装。" -ForegroundColor Red
+    }
+
+    if (-not $ahk -or -not (Test-Path $ahk)) {
+        Write-Host ""
+        Write-Host "自动安装没成功，请手动装一次：" -ForegroundColor Red
+        Write-Host "  1. 打开 https://www.autohotkey.com/"
+        Write-Host "  2. 下载 v2 安装包（注意是 v2，不是 v1）"
+        Write-Host "  3. 装完再双击一次 setup-startup.bat"
+        Write-Host ""
+        Write-Host "或者：开始菜单搜「终端」，打开后粘贴这一行"
+        Write-Host "  winget install AutoHotkey.AutoHotkey"
+        if ($transcriptOn) { try { Stop-Transcript | Out-Null } catch {} }
+        exit 1
+    }
 }
-Write-Host "AutoHotkey: $ahk"
+Write-Host "AutoHotkey: $ahk" -ForegroundColor Green
 if (-not (Test-Path $srcScript)) {
     Write-Host "找不到源脚本: $srcScript" -ForegroundColor Red
     Write-Host "请把整个压缩包解压后再运行，不要只拷出 bat 文件。" -ForegroundColor Yellow
@@ -140,4 +181,10 @@ Write-Host "  2. 托盘右键退出，或任务管理器结束 AutoHotkey64.exe"
 Write-Host "  3. 可选：删除 $destScript"
 if (Test-Path (Join-Path $startup "Hotkeys.lnk.disabled")) {
     Write-Host "  4. 如需恢复你原来的旧脚本：把 Hotkeys.lnk.disabled 改回 Hotkeys.lnk" -ForegroundColor Yellow
+}
+
+if ($transcriptOn) {
+    Write-Host ""
+    Write-Host "日志已保存到：$(Join-Path $PSScriptRoot 'install-log.txt')"
+    try { Stop-Transcript | Out-Null } catch {}
 }
