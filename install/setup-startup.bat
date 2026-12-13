@@ -3,7 +3,7 @@ setlocal
 chcp 65001 >nul
 cd /d "%~dp0"
 
-rem ---- ?????????????????????? ----
+rem ---- log file for troubleshooting ----
 set "LOG=%~dp0install-log.txt"
 echo [bat] batch started at %DATE% %TIME% > "%LOG%"
 
