@@ -55,9 +55,20 @@ Windows 小工具。**不换输入法、不配 API、不装模型**——用鼠�
 
 ## 安装
 
-**前置**：AutoHotkey v2 —— **不用自己装**。
+**推荐：下载 exe，双击，完事。**
 
-下载本仓库 → 解压 → 双击 `install\setup-startup.bat`。
+去 [Releases](https://github.com/guangeai/OneHand/releases) 下 `OneHand-v1.2.exe`（约 1.5MB，**单文件，免安装**），放到任意目录双击即可。
+
+- 不需要装 AutoHotkey，运行时已经打进 exe 里了。
+- 第一次运行会弹一次 Windows SmartScreen「Windows 已保护你的电脑」——点「更多信息」→「仍要运行」。这是因为没有代码签名证书，不是有毒。
+- 第一次启动会问你两件事：先让你按一下中键确认真的能用，再问要不要开机自启。
+- 配置写在 `%APPDATA%\OneHand\OneHand.ini`。想删干净：托盘右键退出 → 删掉这个目录 → 去掉开机自启项。
+
+> **前提**：你得已经装了**搜狗拼音**或**微信输入法**。OneHand 自己不做语音识别，它只是替你去按输入法的语音键。程序默认发给微信输入法的 `Ctrl+Win`，用搜狗的话第一次启动时按提示去托盘换一下。
+
+### 从源码跑（开发用）
+
+需要 AutoHotkey v2 和 Windows 10/11。下载本仓库 → 解压 → 双击 `install\setup-startup.bat`。
 
 脚本会按顺序做：
 
@@ -83,6 +94,13 @@ winget install AutoHotkey.AutoHotkey
 **不装也行**：直接双击 `src\Hotkeys.v2.ahk` 就是一个可用实例，只是不会开机自启。
 
 **重启 / 它没反应时**：双击 `install\restart.bat`。它会结束现有进程再拉起来，不重复部署。
+
+### 自己编译 exe
+
+双击 `tools\build-exe.bat`。脚本会自动找（或下载）Ahk2Exe 和 AutoHotkey v2 的 base，产出 `dist\OneHand-v1.2.exe` 并打印 SHA256。
+
+**不要开 UPX 压缩**（`/compress 0` 是刻意的）。UPX 是 AutoHotkey 编译产物被杀软报毒的頭号原因，省那 400KB 不值。
+
 
 ---
 

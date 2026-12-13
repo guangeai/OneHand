@@ -9,6 +9,14 @@ spike/*.log
 *.bak
 *.disabled
 
+# 编译产物与本地工具链
+# dist/ 只在本机存在，正式发布走 GitHub Releases / 网盘，不要塞进 git 历史
+# （二进制一进历史就再也删不干净，之前被 124MB 视频坑过一次）
+dist/
+tools/compiler/
+_*.ahk
+_syn*.txt
+
 # WorkBuddy 项目数据（记忆、会话）与产物
 .workbuddy/
 .wbapp_*.genie

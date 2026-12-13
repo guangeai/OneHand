@@ -4,6 +4,25 @@ SendMode "Input"
 #UseHook
 
 ; =============================================================
+;  编译指令（Ahk2Exe 读取，运行时是普通注释）
+;
+;  把四个托盘图标打进 exe 资源。不这么做的话，编译出来的 exe 还得到处
+;  找 .ico 文件，就不是「一个文件双击即用」了。
+;  资源 ID：10 浅色 / 11 深色 / 12 浅色-暂停 / 13 深色-暂停。
+;  路径相对本文件（src\），所以用 ..\assets\。
+; =============================================================
+;@Ahk2Exe-SetName OneHand
+;@Ahk2Exe-SetVersion 1.2.0
+;@Ahk2Exe-SetFileVersion 1.2.0.0
+;@Ahk2Exe-SetDescription OneHand - 鼠标优先输入
+;@Ahk2Exe-SetCopyright MIT License
+;@Ahk2Exe-AddResource ..\assets\icon-light.ico, 10
+;@Ahk2Exe-AddResource ..\assets\icon-dark.ico, 11
+;@Ahk2Exe-AddResource ..\assets\icon-light-paused.ico, 12
+;@Ahk2Exe-AddResource ..\assets\icon-dark-paused.ico, 13
+;@Ahk2Exe-ExeName OneHand
+
+; =============================================================
 ;  OneHand — 鼠标优先输入
 ;  目标：右手不动，左手可以插兜 / 脱离键盘
 ;
@@ -100,11 +119,14 @@ DoubleClickMs  := 350       ; 双击判定窗口（毫秒）。连换两行 = �
 LongPressMs    := 500       ; 前进键长按判定 = 截图。500ms 是刻意按住的门槛，
                             ; 300ms 太短——手滑或犹豫一下就弹截图框，误触代价高
 gPaused        := false     ; 暂停状态。必须定义在所有 #HotIf 之前
+gIconRes       := 0         ; FindIcon 用的图标资源 ID（编译版从 exe 内取图标）
 
-; 记住用户选的语音键预设，写在脚本同目录，重装不丢。
+; 记住用户选的语音键预设。位置见 ResolveIniPath()：
+; 编译成 exe 之后程序可能被放在任何地方，Program Files 下没有写权限，
+; 所以默认写 %APPDATA%\OneHand\，只有 exe 旁边已经放了 ini 时才认旁边那个（便携模式）。
 ; 用 UTF-8 纯文本而不是 AHK 自带的 IniWrite —— 后者新建文件时会写成 UTF-16，
 ; 用户拿记事本打开是一堆怪字符，出问题时也没法直接贴给我看。
-IniPath := A_ScriptDir "\OneHand.ini"
+IniPath := ResolveIniPath()
 
 ; 预置项。只列实测过的值 —— 填错的表现是"按中键毫无反应"，用户会以为软件坏了。
 ; v1 只放 hold 语义的两家。讯飞是 toggle + 自动停录，脚本治不了，已排除。
@@ -132,6 +154,10 @@ SetupTray()
 ; 改名遗留：老版本叫 VibeMouse.ahk，不关掉会和新实例同时挂钩，打两个逗号
 CloseLegacyScript("VibeMouse.ahk")
 CloseLegacyScript("WeChatVoice.ahk")
+
+; ---- 首次运行：先让用户确认「它在你机器上真的能用」，再问开机自启 ----
+; 放在最后，因为前面失败的话不该进入引导。
+FirstRunCheck()
 
 ; ==================== 功能 1：中键语音 ====================
 ; 暂停时整段失效，中键恢复原生滚动
@@ -270,12 +296,125 @@ XButton1:: {
 
 ; ==================== 工具函数 ====================
 
+; ---- 配置与注册表 ----
+; 本机状态（首次运行标记、开机自启）放注册表，不塞进 ini：
+; ini 是「用户偏好」，会被 SaveVoicePreset 整体重写，混进去迟早被抹掉。
+REG_ROOT := "HKCU\Software\OneHand"
+REG_RUN  := "HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
+
+ResolveIniPath() {
+    localIni := A_ScriptDir "\OneHand.ini"
+    ; 便携模式：exe 旁边就有 ini，说明用户想拷着走，认它
+    if FileExist(localIni)
+        return localIni
+
+    appDir := EnvGet("APPDATA") "\OneHand"
+    appIni := appDir "\OneHand.ini"
+
+    ; 老版本把 ini 写在脚本同目录（部署后是 %USERPROFILE%\Scripts\）。
+    ; 升级上来的用户必须把旧选择带过去，否则他选过的输入法会被重置成默认值，
+    ; 表现是「升级完按中键没反应」，很难自己联想到是预设丢了。
+    if !FileExist(appIni) {
+        legacy := EnvGet("USERPROFILE") "\Scripts\OneHand.ini"
+        if FileExist(legacy) {
+            try {
+                DirCreate appDir
+                FileCopy legacy, appIni, true
+            }
+        }
+    }
+    return appIni
+}
+
+; 开机自启写 HKCU\Run，不用启动文件夹的快捷方式：
+; 一个键值，卸载时删掉就干净了，也不会在「启动」文件夹里留个说不清的 lnk。
+SetAutoStart(enable) {
+    global REG_RUN
+    if (enable) {
+        ; 编译版直接指向 exe；脚本版要把解释器一起写上，否则重启后打不开
+        cmd := A_IsCompiled
+            ? '"' A_ScriptFullPath '"'
+            : '"' A_AhkPath '" "' A_ScriptFullPath '"'
+        try RegWrite cmd, REG_RUN, "OneHand"
+    } else {
+        try RegDelete REG_RUN, "OneHand"
+    }
+}
+
+IsAutoStartOn() {
+    global REG_RUN
+    try {
+        v := RegRead(REG_RUN, "OneHand", "")
+        return v != ""
+    }
+    return false
+}
+
+; ---- 首次运行引导 ----
+; 为什么不做「检测你装没装搜狗/微信输入法」：
+;   探测输入法要么翻注册表猜 CLSID，要么看安装目录猜路径，都会误判。
+;   误判成「没装」把人挡在外面，比不提示更糟。
+; 改成让用户自己按一下、自己回答 —— 这是行为验证，对任何输入法都成立，
+; 包括以后新加的、和现在装着的组合。
+FirstRunCheck() {
+    global REG_ROOT
+    try {
+        if (RegRead(REG_ROOT, "FirstRun", "") != "")
+            return
+    }
+
+    msg := "OneHand 已经启动了，右下角托盘会出现一个鼠标图标。`n`n"
+        . "先花 20 秒确认它在你机器上能用：`n`n"
+        . "  1. 打开记事本，把光标点进输入区`n"
+        . "  2. 按住鼠标中键不放，说一句话，松手`n`n"
+        . "出现语音输入框、文字上屏了吗？"
+    ; 是 = 能用，进入自启询问；否 = 给排查
+    if (MsgBox(msg, "OneHand 首次运行", "YesNo Icon") = "Yes") {
+        AskAutoStart()
+    } else {
+        Troubleshoot()
+    }
+
+    try RegWrite 1, REG_ROOT, "FirstRun"
+}
+
+AskAutoStart() {
+    msg := "要让它开机自动启动吗？`n`n"
+        . "建议选「是」：这东西忘了开就等于没装。`n"
+        . "以后随时可以在托盘右键退出，或者重新运行一次本程序改回来。"
+    if (MsgBox(msg, "OneHand 开机自启", "YesNo Icon") = "Yes") {
+        SetAutoStart(true)
+        MsgBox "已设置开机自启。`n`n"
+            . "用鼠标：中键按住说话、前进键打标点/换行/截图、后退键删除。`n"
+            . "托盘右键 → 使用说明，有完整键盘位。",
+            "OneHand", "Icon"
+    } else {
+        SetAutoStart(false)
+        MsgBox "好的，不自启。下次手动双击它就行。", "OneHand", "Icon"
+    }
+}
+
+Troubleshoot() {
+    global gVoicePreset
+    tip := "按中键没反应，九成是这两个原因，按顺序试：`n`n"
+        . "① 语音键选错了（最常见）`n"
+        . "   程序默认发给「微信输入法」的 Ctrl+Win。`n"
+        . "   如果你用的是搜狗：托盘右键 → 语音键 → 选「搜狗拼音（右 Ctrl）」。`n"
+        . "   当前预设：" gVoicePreset "`n`n"
+        . "② 压根没装支持语音的输入法`n"
+        . "   OneHand 自己不识别声音，它只是替你去按输入法的语音键。`n"
+        . "   需要先装搜狗拼音或微信输入法。`n`n"
+        . "改完再按一次中键。托盘右键 → 测试语音触发，可以不按中键直接验证当前配置。"
+    if (MsgBox(tip "`n`n要现在打开输入法下载页吗？", "没反应怎么办", "YesNo Icon") = "Yes")
+        Run "https://pinyin.sogou.com/"
+}
+
 ; ---- 托盘 ----
 
 SetupTray() {
     ico := FindIcon()
     if (ico != "")
-        TraySetIcon(ico)
+        try TraySetIcon(ico, gIconRes)
     A_IconTip := "OneHand - 鼠标优先输入"
 
     A_TrayMenu.Delete()
@@ -411,7 +550,7 @@ RefreshTrayIcon(*) {
     lastState := state
     ico := FindIcon(gPaused)
     if (ico != "")
-        TraySetIcon(ico)
+        try TraySetIcon(ico, gIconRes)
 }
 
 TogglePause(*) {
@@ -424,7 +563,7 @@ TogglePause(*) {
     ; 改用 #HotIf 条件控制热键是否生效，图标和 tooltip 完全自己掌握。
     ico := FindIcon(gPaused)
     if (ico != "")
-        TraySetIcon(ico)
+        try TraySetIcon(ico, gIconRes)
 
     A_IconTip := gPaused ? "OneHand（已暂停）" : "OneHand - 鼠标优先输入"
 }
@@ -439,7 +578,7 @@ ShowHelp(*) {
         . "  单击      退格`n"
         . "  长按      连删`n"
         . "  浏览器 / 资源管理器里保留原生「后退」，不打退格`n"
-        . "  想让它在浏览器里也打退格，把 BrowserBackButton 改成 always`n`n"
+        . "  想一律接管，见 README 的「进阶配置」（要改源码）`n`n"
         . "【中键】按住说话（调用你输入法自己的语音功能）`n"
         . "  换输入法：托盘菜单 -> 语音键 -> 选你的输入法，立刻生效并记住`n"
         . "  支持搜狗拼音、微信输入法（都是按住说话）`n"
@@ -454,7 +593,10 @@ ShowHelp(*) {
 }
 
 FindIcon(paused := false) {
-    base := IsTaskbarLight() ? "icon-light" : "icon-dark"
+    global gIconRes
+    gIconRes := 0
+    light := IsTaskbarLight()
+    base := light ? "icon-light" : "icon-dark"
 
     ; 三个候选目录：部署后的 Scripts\（图标在旁边）、仓库里直接跑 src\（图标在 ..\assets\）
     dirs := [A_ScriptDir "\assets\", A_ScriptDir "\", A_ScriptDir "\..\assets\"]
@@ -476,6 +618,15 @@ FindIcon(paused := false) {
     for d in dirs {
         if FileExist(d "icon.ico")
             return d "icon.ico"
+    }
+
+    ; 编译版：图标已经打进 exe 资源（见文件头的 @Ahk2Exe-AddResource），
+    ; 用负数告诉 TraySetIcon「这是资源 ID，不是图标序号」。
+    if A_IsCompiled {
+        gIconRes := paused
+            ? (light ? -12 : -13)
+            : (light ? -10 : -11)
+        return A_ScriptFullPath
     }
     return ""
 }
