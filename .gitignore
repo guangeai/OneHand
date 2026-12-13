@@ -3,13 +3,20 @@ OneHand.ini
 *.ini
 
 # 开发/调试产物
+.tmp/
 spike/_check/
 spike/*.log
 *.bak
 *.disabled
 
-# WorkBuddy 项目数据（记忆、会话）
+# WorkBuddy 项目数据（记忆、会话）与产物
 .workbuddy/
+.wbapp_*.genie
+*.genie
+
+# 宣传物料：成片/录屏/配音都在 100MB 级别，不进源码仓库
+# （要对外发布就传到 Release 附件或视频平台，不要让每个 clone 的人等这 100MB）
+宣传视频/
 
 # 系统
 Thumbs.db

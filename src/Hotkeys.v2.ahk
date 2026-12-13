@@ -22,8 +22,8 @@ SendMode "Input"
 ;  按键映射：
 ;    中键按住       IME 语音输入（按住说话）
 ;    前进键单击     中文逗号「，」
-;    前进键双击     截图（微信在跑走微信，否则系统截图）
-;    前进键长按     换行（Shift+Enter，微信里不会误发）
+;    前进键双击     换行（Shift+Enter，微信里不会误发）
+;    前进键长按     截图（微信在跑走微信，否则系统截图）
 ;    后退键单击     退格
 ;    后退键长按     连续删除
 ;
@@ -33,9 +33,13 @@ SendMode "Input"
 ;  这样浏览器刚需的「后退」保住了，而「前进」本来就是低频功能，
 ;  拿它换「打逗号在所有地方都能用」，划算。
 ;
-;  ⚠️ 长按发的是 Shift+Enter，不是裸 Enter。
+;  ⚠️ 换行发的是 Shift+Enter，不是裸 Enter。
 ;     微信 / QQ / 钉钉里裸 Enter 是「直接发送消息」，
 ;     语音输入还没说完就发出去是灾难。别改成 {Enter}。
+;
+;  ⚠️ 截图放在长按（不是双击），是因为换行需要连发。
+;     连换两行 = 连点 4 下（每两下凑一次双击），双击换行的手感正好符合"再来一次"。
+;     截图是低频操作，长按需要刻意按住，不容易在犹豫或手滑时误弹截图框。
 ;
 ;  ⚠️ 中键单击=回车的取舍：
 ;     中键是"按下即发语音"，要做单击判定就必须延迟语音启动（约 120ms）。
@@ -92,8 +96,9 @@ VoiceKeyTap  := "^{Space}"        ; 仅 VoiceMode = "toggle" 时使用（左 Ctr
 ;    就在托盘菜单里选「自定义」。
 
 MButtonToEnter := false     ; true = 中键单击发 Shift+Enter（语音启动会延迟 120ms）
-DoubleClickMs  := 350       ; 双击判定窗口（毫秒）
-LongPressMs    := 300       ; 前进键长按判定（毫秒）
+DoubleClickMs  := 350       ; 双击判定窗口（毫秒）。连换两行 = 连点 4 下，节奏要落在这窗口内
+LongPressMs    := 500       ; 前进键长按判定 = 截图。500ms 是刻意按住的门槛，
+                            ; 300ms 太短——手滑或犹豫一下就弹截图框，误触代价高
 gPaused        := false     ; 暂停状态。必须定义在所有 #HotIf 之前
 
 ; 记住用户选的语音键预设，写在脚本同目录，重装不丢。
@@ -216,8 +221,12 @@ DetectShotBackend() {
 
 ; 前进键(XButton2)：
 ;   单击 -> 中文逗号「，」
-;   双击 -> 截图（先把单击打出的逗号删掉，所以零延迟、零副作用）
-;   长按 -> 换行（Shift+Enter，微信里不会误发消息）
+;   双击 -> 换行（Shift+Enter；先把单击打出的逗号删掉，所以零副作用）
+;   长按 -> 截图（松开才触发，按住期间不会弹截图框）
+;
+; 为什么换行放双击、截图放长按：
+;   换行是高频且经常连发（连换两行 = 连点 4 下），双击天然符合"再来一次"的手感；
+;   截图是低频且开界面会打断手头的事，长按需要刻意按住，误触率低。
 XButton2:: {
     static lastPress := 0
     global DoubleClickMs, LongPressMs
@@ -226,17 +235,17 @@ XButton2:: {
     if (now - lastPress < DoubleClickMs) {
         lastPress := 0
         Send "{Backspace}"          ; 撤掉第一次单击打出的「，」
-        DoShot()                     ; 双击 -> 截图
+        Send "+{Enter}"             ; 双击 -> 换行（不是回车，微信里不会发出去）
         return
     }
     lastPress := now
 
     if KeyWait("XButton2", "T" LongPressMs / 1000) {
-        SendText "，"                ; 单击 -> 中文逗号
+        SendText "，"               ; 单击 -> 中文逗号
     } else {
-        lastPress := 0               ; 长按后清空，避免松开立刻单击被误判成双击
-        Send "+{Enter}"              ; 长按 -> 换行（不是回车，微信里不会发出去）
-        KeyWait "XButton2"
+        lastPress := 0              ; 长按后清空，避免松开立刻单击被误判成双击
+        KeyWait "XButton2"          ; 先等松开：按住时就弹截图框，键还压着会干扰选区
+        DoShot()                    ; 长按 -> 截图
     }
 }
 #HotIf
@@ -419,10 +428,10 @@ TogglePause(*) {
 
 ShowHelp(*) {
     txt := "OneHand — 鼠标优先输入`n`n"
-        . "【前进键】标点 + 截图，所有应用通用`n"
+        . "【前进键】标点 + 换行 + 截图，所有应用通用`n"
         . "  单击      逗号「，」`n"
-        . "  双击      截图`n"
-        . "  长按      换行（Shift+Enter，微信里不会误发）`n`n"
+        . "  双击      换行（Shift+Enter，微信里不会误发）`n"
+        . "  长按      截图（按住约半秒，松开才截）`n`n"
         . "【后退键】删除键`n"
         . "  单击      退格`n"
         . "  长按      连删`n"
@@ -575,7 +584,7 @@ ShowDiag(*) {
     voice := (VoiceMode = "toggle") ? VoiceKeyTap : (VoiceKeyDown . " / " . VoiceKeyUp)
     txt := "窗口进程：" name
         . "`ncaret 句柄：" caret
-        . "`n前进键：一律接管（，/ 长按换行 / 双击截图）"
+        . "`n前进键：一律接管（，/ 双击换行 / 长按截图）"
         . "`n后退键：" (back ? "接管（退格 / 连删）" : "放行（原生 back，不打退格）")
         . "`n浏览器后退键模式：" BrowserBackButton
         . "`n语音键预设：" gVoicePreset

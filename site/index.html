@@ -1,0 +1,741 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OneHand — 一只手放兜里，另一只手管输入</title>
+<script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
+<style>
+  :root{
+    --ink:#0e161f;
+    --ink-2:#2a3644;
+    --muted:#6b7787;
+    --faint:#9aa5b1;
+    --blue:#185FA5;
+    --blue-deep:#0f3f70;
+    --blue-soft:#E9F1F9;
+    --blue-line:#c9dcee;
+    --orange:#EF9F27;
+    --orange-soft:#FDF3E1;
+    --line:#e2e7ec;
+    --bg:#f4f6f8;
+    --mono:ui-monospace,"Cascadia Mono","SF Mono",Consolas,"Liberation Mono",monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#0b1016}
+  body{
+    font-family:"PingFang SC","Microsoft YaHei","Hiragino Sans GB",system-ui,-apple-system,sans-serif;
+    color:var(--ink);
+    -webkit-font-smoothing:antialiased;
+  }
+
+  .stage{position:fixed;inset:0;display:grid;place-items:center;overflow:hidden;background:#0b1016}
+  .deck{width:1280px;height:720px;position:relative;transform-origin:center center;background:#fff;box-shadow:0 30px 80px rgba(0,0,0,.5)}
+
+  .slide{
+    position:absolute;inset:0;background:#fff;
+    padding:64px 76px 56px;
+    opacity:0;visibility:hidden;
+    transform:translateY(14px) scale(.995);
+    transition:opacity .38s ease,transform .38s cubic-bezier(.2,.7,.3,1),visibility .38s;
+    display:flex;flex-direction:column;
+  }
+  .slide.active{opacity:1;visibility:visible;transform:none}
+  .slide.past{transform:translateY(-14px) scale(.995)}
+
+  /* ---------- 通用元件 ---------- */
+  .eyebrow{
+    display:inline-flex;align-items:center;gap:9px;
+    font-size:15px;letter-spacing:.16em;font-weight:600;
+    color:var(--blue);text-transform:uppercase;
+  }
+  .eyebrow::before{content:"";width:22px;height:2px;background:var(--orange);border-radius:2px}
+  h1{font-size:104px;line-height:.98;letter-spacing:-.035em;font-weight:800}
+  h2{font-size:46px;line-height:1.16;letter-spacing:-.02em;font-weight:800}
+  h2 .thin{color:var(--blue);font-weight:700}
+  .sub{font-size:19px;line-height:1.65;color:var(--muted)}
+  .rule{height:1px;background:var(--line);margin:26px 0}
+  .kbd{
+    font-family:var(--mono);font-size:16px;font-weight:600;
+    background:#f2f5f8;border:1px solid #dde4ec;border-bottom-width:2px;
+    padding:2px 8px;border-radius:6px;color:var(--ink-2);white-space:nowrap;
+  }
+  .foot{
+    position:absolute;left:76px;right:76px;bottom:26px;
+    display:flex;justify-content:space-between;align-items:center;
+    font-size:13.5px;letter-spacing:.1em;color:var(--faint);
+    text-transform:uppercase;font-weight:600;
+  }
+  .foot .num{font-family:var(--mono);letter-spacing:.08em}
+
+  /* ---------- 1 封面 ---------- */
+  .cover{padding:0;display:grid;grid-template-columns:1.15fr .85fr;background:#fff}
+  .cover-left{padding:64px 0 64px 76px;display:flex;flex-direction:column;justify-content:center}
+  .cover-right{
+    position:relative;background:var(--blue);overflow:hidden;
+    display:grid;place-items:center;
+  }
+  .cover-right::after{
+    content:"";position:absolute;inset:0;
+    background:radial-gradient(circle at 70% 20%,rgba(255,255,255,.16),transparent 55%);
+  }
+  .cover-mark{width:330px;height:330px;position:relative;z-index:1}
+  .cover h1{margin:18px 0 0}
+  .cover .lede{font-size:26px;line-height:1.5;color:var(--ink-2);margin-top:20px;font-weight:600}
+  .cover .meta{margin-top:34px;display:flex;gap:10px;flex-wrap:wrap}
+  .tag{
+    font-size:14px;font-weight:600;letter-spacing:.04em;
+    padding:7px 13px;border-radius:999px;border:1px solid var(--line);color:var(--muted);
+    background:#fbfcfd;
+  }
+  .tag.solid{background:var(--blue-soft);border-color:var(--blue-line);color:var(--blue)}
+  .cover .kick{
+    margin-top:46px;padding-left:16px;border-left:3px solid var(--orange);
+    font-size:20px;color:var(--muted);line-height:1.6;
+  }
+  .cover .kick b{color:var(--ink);font-weight:800}
+
+  /* ---------- 2 两个理由 ---------- */
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:24px;flex:1}
+  .card{
+    border:1px solid var(--line);border-radius:16px;padding:26px 26px 24px;
+    background:#fff;display:flex;flex-direction:column;
+  }
+  .card .n{
+    font-family:var(--mono);font-size:13.5px;font-weight:700;letter-spacing:.12em;
+    color:var(--orange);
+  }
+  .card h3{font-size:27px;font-weight:800;letter-spacing:-.015em;margin:12px 0 14px;line-height:1.3}
+  .card p{font-size:18px;line-height:1.72;color:var(--muted)}
+  .card p b{color:var(--ink);font-weight:700}
+  .chain{display:flex;align-items:center;gap:8px;margin:14px 0 12px;flex-wrap:wrap}
+  .step{
+    font-size:15.5px;font-weight:600;padding:8px 13px;border-radius:7px;
+    background:#f3f6f9;color:var(--ink-2);border:1px solid var(--line);
+  }
+  .step.hot{background:var(--orange-soft);border-color:#f3dcb4;color:#8a5a06}
+  .step.cool{background:var(--blue-soft);border-color:var(--blue-line);color:var(--blue-deep)}
+  .chain .arr{color:var(--faint);font-size:15px}
+  .price{display:flex;gap:26px;margin-top:auto;padding-top:18px;border-top:1px dashed var(--line)}
+  .price div{font-size:14.5px;color:var(--muted)}
+  .price b{display:block;font-size:26px;color:var(--ink);letter-spacing:-.015em;margin-bottom:4px}
+  .price b.bad{color:#b3261e}
+  .price b.good{color:var(--blue)}
+
+  /* ---------- 3 键位 ---------- */
+  .keys{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:26px;flex:1}
+  .keycol{border:1px solid var(--line);border-radius:16px;overflow:hidden;display:flex;flex-direction:column}
+  .keyhead{
+    padding:20px 20px 18px;background:#fbfcfe;border-bottom:1px solid var(--line);
+    display:flex;align-items:center;gap:14px;
+  }
+  .keyhead .lbl{font-size:19px;font-weight:800;letter-spacing:-.01em}
+  .keyhead .en{font-family:var(--mono);font-size:12px;letter-spacing:.12em;color:var(--faint);text-transform:uppercase;margin-top:3px}
+  .rows{display:flex;flex-direction:column;flex:1}
+  .row{padding:14px 20px;border-bottom:1px dashed var(--line);flex:1;display:flex;flex-direction:column;justify-content:center}
+  .row:last-child{border-bottom:0}
+  .row .act{font-family:var(--mono);font-size:13px;letter-spacing:.1em;color:var(--faint);text-transform:uppercase;margin-bottom:6px}
+  .row .res{font-size:19.5px;font-weight:700;color:var(--ink)}
+  .row .res em{font-style:normal;color:var(--blue)}
+  .row .note{font-size:14.5px;color:var(--muted);margin-top:5px;line-height:1.5}
+  .row.hi{background:var(--blue-soft)}
+  .tip{
+    padding:14px 20px;border-top:1px solid var(--line);background:#fbfcfe;
+    font-size:14.5px;line-height:1.55;color:var(--muted);
+    height:84px;flex:none;display:flex;align-items:center;
+  }
+  .tip b{color:var(--blue-deep);font-weight:700}
+
+  /* ---------- 4 对比表 ---------- */
+  table{width:100%;border-collapse:collapse;margin-top:32px}
+  th,td{text-align:left;padding:20px 16px;font-size:17.5px;border-bottom:1px solid var(--line);vertical-align:top}
+  thead th{
+    font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);
+    font-weight:700;padding-bottom:11px;border-bottom:1.5px solid var(--ink);
+  }
+  thead th.mid{color:var(--faint)}
+  thead th.us{color:var(--blue)}
+  tbody td:first-child{font-weight:700;color:var(--ink);width:22%}
+  tbody td:nth-child(2){color:var(--faint);width:36%}
+  tbody td:nth-child(3){color:var(--ink-2);font-weight:600;background:#fafcfe}
+  tbody tr:last-child td{border-bottom:1.5px solid var(--ink)}
+  .takeaway{
+    margin-top:auto;font-size:23px;line-height:1.55;font-weight:800;letter-spacing:-.01em;
+    border-left:4px solid var(--orange);padding-left:20px;
+  }
+  .takeaway span{color:var(--blue)}
+
+  /* ---------- 5 边界 ---------- */
+  .split{display:grid;grid-template-columns:1.05fr .95fr;gap:34px;margin-top:28px;flex:1}
+  .ime{display:flex;align-items:center;gap:16px;padding:15px 0;border-bottom:1px solid var(--line)}
+  .ime:last-child{border-bottom:0}
+  .dot{width:9px;height:9px;border-radius:50%;flex:none}
+  .dot.ok{background:#1f8a4c;box-shadow:0 0 0 4px rgba(31,138,76,.12)}
+  .dot.no{background:#c9ced6;box-shadow:0 0 0 4px rgba(201,206,214,.18)}
+  .dot.warn{background:var(--orange);box-shadow:0 0 0 4px rgba(239,159,39,.15)}
+  .ime .name{font-size:19px;font-weight:700;width:150px;flex:none}
+  .ime .hk{font-family:var(--mono);font-size:15px;color:var(--muted);flex:1}
+  .ime .st{font-size:13.5px;font-weight:700;letter-spacing:.04em}
+  .ime .st.ok{color:#1f8a4c}
+  .ime .st.no{color:var(--faint)}
+  .ime .st.warn{color:#a8670a}
+  .panel{border:1px solid var(--line);border-radius:16px;padding:26px;background:#fbfcfe;display:flex;flex-direction:column;justify-content:center}
+  .panel h4{font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-bottom:16px;font-weight:700}
+  .panel p{font-size:16.5px;line-height:1.65;color:var(--ink-2);margin-bottom:12px}
+  .panel p:last-child{margin-bottom:0}
+  .panel .quote{font-size:23px;font-weight:800;line-height:1.5;letter-spacing:-.01em;color:var(--ink);margin-bottom:16px}
+  .panel code{font-family:var(--mono);font-size:14px;background:#eef2f6;padding:1px 6px;border-radius:4px;color:var(--blue-deep)}
+  .facts{display:flex;gap:10px;flex-wrap:wrap;margin-top:4px}
+  .fact{font-size:12.5px;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:5px 9px;background:#fff}
+  .callout{
+    margin-top:22px;padding:18px 20px;border-radius:11px;
+    background:var(--orange-soft);border:1px solid #f2d9ae;
+    font-size:15.5px;line-height:1.72;color:#7a5108;
+  }
+  .callout b{color:#5c3c03;font-weight:800}
+
+  /* ---------- 6 负向清单 ---------- */
+  .nope{display:grid;grid-template-columns:1fr 340px;gap:34px;margin-top:26px;flex:1}
+  .nope ul{list-style:none;display:flex;flex-direction:column;justify-content:space-between}
+  .nope li{display:flex;gap:15px;padding:13px 0;border-bottom:1px dashed var(--line)}
+  .nope li:last-child{border-bottom:0}
+  .x{
+    font-family:var(--mono);font-size:14px;font-weight:700;color:#b3261e;
+    width:22px;height:22px;border-radius:50%;background:#fceeec;display:grid;place-items:center;flex:none;margin-top:2px;
+  }
+  .nope li .t{font-size:19px;font-weight:800;letter-spacing:-.01em;margin-bottom:4px}
+  .nope li .d{font-size:15px;line-height:1.65;color:var(--muted)}
+  .bigquote{
+    background:var(--ink);color:#fff;border-radius:16px;padding:34px 30px;
+    display:flex;flex-direction:column;gap:16px;
+  }
+  .bigquote .plabel{font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:rgba(255,255,255,.38);font-weight:700}
+  .bigquote .q{font-size:28px;line-height:1.44;font-weight:800;letter-spacing:-.02em}
+  .bigquote .q em{font-style:normal;color:var(--orange)}
+  .bigquote .src{font-size:14px;line-height:1.7;color:rgba(255,255,255,.55);border-top:1px solid rgba(255,255,255,.14);padding-top:16px;margin-top:auto}
+
+  /* ---------- 7 代价 ---------- */
+  .cost{display:grid;grid-template-columns:1.1fr .9fr;gap:32px;margin-top:16px;flex:1}
+  .cost ol{list-style:none;counter-reset:c;flex:1;display:flex;flex-direction:column;justify-content:space-between}
+  .cost li{
+    counter-increment:c;position:relative;padding:16px 0 16px 34px;
+    font-size:17px;line-height:1.62;color:var(--ink-2);border-bottom:1px dashed var(--line);
+  }
+  .cost li:last-child{border-bottom:0}
+  .cost li::before{
+    content:counter(c,decimal-leading-zero);position:absolute;left:0;top:17px;
+    font-family:var(--mono);font-size:12.5px;font-weight:700;color:var(--orange);
+  }
+  .safe{border:1px solid var(--blue-line);border-radius:16px;padding:20px 22px;background:var(--blue-soft);display:flex;flex-direction:column}
+  .safe h4{font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--blue);margin-bottom:14px;font-weight:700}
+  .safe li{font-size:15.5px;line-height:1.48;color:var(--blue-deep);margin-bottom:7px;padding-left:16px;position:relative}
+  .safe li::before{content:"—";position:absolute;left:0;color:var(--blue)}
+  .safe .fin{margin-top:auto;padding-top:14px;border-top:1px solid var(--blue-line);font-size:15px;color:var(--blue-deep);font-weight:600;line-height:1.5}
+
+  /* ---------- 8 收尾 ---------- */
+  .end{background:var(--ink);color:#fff;padding:0;display:grid;grid-template-columns:1fr 400px}
+  .end-left{padding:68px 0 56px 76px;display:flex;flex-direction:column}
+  .end .eyebrow{color:var(--orange)}
+  .end h2{color:#fff;margin-top:16px;font-size:47px}
+  .end h2 em{font-style:normal;color:var(--orange)}
+  .steps{display:flex;flex-direction:column;flex:1;justify-content:space-evenly;margin-top:22px;max-width:540px}
+  .stp{display:flex;gap:16px;padding:18px 0;border-bottom:1px solid rgba(255,255,255,.1)}
+  .stp .i{font-family:var(--mono);font-size:12.5px;color:rgba(255,255,255,.4);padding-top:4px;width:20px;flex:none}
+  .stp .c{font-family:var(--mono);font-size:16px;color:#fff;line-height:1.5}
+  .stp .c small{display:block;font-family:inherit;font-size:14.5px;color:rgba(255,255,255,.5);margin-top:4px;font-family:"PingFang SC","Microsoft YaHei",sans-serif}
+  .end-right{background:#141d27;padding:56px 44px;display:flex;flex-direction:column;justify-content:center;gap:26px}
+  .asset .t{font-size:12.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--orange);font-weight:700;margin-bottom:7px}
+  .asset .d{font-size:17px;line-height:1.6;color:rgba(255,255,255,.82)}
+  .end .tail{margin-top:auto;padding-top:26px;font-size:14px;color:rgba(255,255,255,.45);display:flex;justify-content:space-between;align-items:center;max-width:520px}
+  .end .tail .mono{font-family:var(--mono);letter-spacing:.06em}
+
+  /* ---------- 控件 ---------- */
+  .hud{
+    position:fixed;right:20px;bottom:18px;display:flex;align-items:center;gap:6px;
+    background:rgba(16,22,30,.72);backdrop-filter:blur(10px);
+    border:1px solid rgba(255,255,255,.12);border-radius:999px;padding:5px 6px;
+    opacity:0;transition:opacity .25s;z-index:50;
+  }
+  body:hover .hud,.hud:hover{opacity:1}
+  .hud button{
+    width:28px;height:28px;border:0;border-radius:50%;background:transparent;color:#cfd8e3;
+    font-size:15px;cursor:pointer;display:grid;place-items:center;line-height:1;
+  }
+  .hud button:hover{background:rgba(255,255,255,.13);color:#fff}
+  .hud .idx{font-family:var(--mono);font-size:11.5px;color:#cfd8e3;padding:0 7px;letter-spacing:.06em}
+  .bar{position:fixed;top:0;left:0;height:2px;background:var(--orange);z-index:60;transition:width .35s ease}
+
+  @media print{
+    html,body{overflow:visible;background:#fff}
+    .hud,.bar{display:none!important}
+    .stage{position:static;display:block;overflow:visible}
+    .deck{width:auto;height:auto;transform:none!important;box-shadow:none}
+    .slide{
+      position:relative!important;inset:auto;opacity:1!important;visibility:visible!important;
+      transform:none!important;width:1280px;height:720px;page-break-after:always;break-after:page;
+    }
+    @page{size:1280px 720px;margin:0}
+  }
+</style>
+</head>
+<body>
+<div class="bar" id="bar"></div>
+<div class="stage">
+  <div class="deck" id="deck">
+
+    <!-- ========== 1 封面 ========== -->
+    <section class="slide cover">
+      <div class="cover-left">
+        <div class="eyebrow">Windows 小工具 · AutoHotkey v2 · MIT</div>
+        <h1>OneHand</h1>
+        <p class="lede">一只手放兜里，<br>另一只手管输入。</p>
+        <div class="meta">
+          <span class="tag solid">不换输入法</span>
+          <span class="tag solid">不配 API</span>
+          <span class="tag solid">不装模型</span>
+          <span class="tag">零配置</span>
+        </div>
+        <div class="kick"><b>不造语音引擎</b>，只造扳机。</div>
+      </div>
+      <div class="cover-right">
+        <svg class="cover-mark" viewBox="0 0 140 140" fill="none" aria-label="OneHand 图标">
+          <rect x="16" y="24" width="52" height="92" rx="26" fill="#fff"/>
+          <rect x="38" y="42" width="8" height="22" rx="4" fill="#185FA5"/>
+          <path d="M82 48 A24 24 0 0 1 82 92" stroke="#fff" stroke-width="7" stroke-linecap="round" opacity=".95"/>
+          <path d="M98 34 A40 40 0 0 1 98 106" stroke="#fff" stroke-width="7" stroke-linecap="round" opacity=".65"/>
+          <circle cx="86" cy="100" r="11" fill="#EF9F27"/>
+        </svg>
+      </div>
+    </section>
+
+    <!-- ========== 2 两个理由 ========== -->
+    <section class="slide">
+      <div class="eyebrow">Why · 两个跟效率无关的理由</div>
+      <h2 style="margin-top:14px">Ctrl 键会坏，<span class="thin">思维也会断。</span></h2>
+
+      <div class="two">
+        <div class="card">
+          <div class="n">01 / 损耗转移</div>
+          <h3>把损耗从不可替换的部件，转移到可替换的部件</h3>
+          <p>笔记本左下角的左 Ctrl 是薄膜 / 剪刀脚结构，日均数百次按压，一两年微动疲劳是常态。它坏了要拆机换键盘，<b>几百到上千，还得等配件</b>。</p>
+          <p style="margin-top:16px">鼠标中键坏了，换个鼠标，<b>五十块，5 分钟</b>。</p>
+          <p style="margin-top:16px">算完这笔账你会发现：<b>「不用想」比「省钱」值钱</b>。</p>
+          <div class="price">
+            <div><b class="bad">¥500 – 1000+</b>换键盘 + 等配件 + 拆机</div>
+            <div><b class="good">¥50 · 5 min</b>换鼠标，即插即用</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="n">02 / 认知负荷</div>
+          <h3>打字是三段链路，语音是两段</h3>
+          <div class="chain">
+            <span class="step">想</span><span class="arr">→</span>
+            <span class="step">手指编码</span><span class="arr">→</span>
+            <span class="step hot">眼睛回看校验</span>
+          </div>
+          <p>中间那个「眼睛回看」要把注意力从<b>「接下来要说什么」</b>切到<b>「屏幕上是不是对的」</b>。模态切换一发生，思路就断了。</p>
+          <div class="chain" style="margin-top:16px">
+            <span class="step">想</span><span class="arr">→</span>
+            <span class="step cool">口述</span>
+          </div>
+          <p>语音少一段。口述出来的句子通常更长、更连贯，因为不受打字速度约束。</p>
+          <p style="margin-top:12px">所以语音不是<b>「更快地打字」</b>，是<b>「不用同时看屏幕」</b>。</p>
+        </div>
+      </div>
+
+      <div class="foot"><span>OneHand · 02 / 08</span><span class="num">不是效率问题，是损失规避 + 认知负荷</span></div>
+    </section>
+
+    <!-- ========== 3 键位 ========== -->
+    <section class="slide">
+      <div class="eyebrow">How · 一只右手 + 一个鼠标 = 全部输入</div>
+      <h2 style="margin-top:14px">三个键，<span class="thin">七个动作，一个总开关。</span></h2>
+
+      <div class="keys">
+        <div class="keycol">
+          <div class="keyhead">
+            <svg width="34" height="46" viewBox="0 0 34 46" aria-hidden="true">
+              <rect x="1" y="1" width="32" height="44" rx="16" fill="none" stroke="#185FA5" stroke-width="2"/>
+              <rect x="14" y="9" width="6" height="11" rx="3" fill="#185FA5"/>
+            </svg>
+            <div><div class="lbl">中键</div><div class="en">Middle · 语音</div></div>
+          </div>
+          <div class="rows">
+            <div class="row hi">
+              <div class="act">按住</div>
+              <div class="res">说话<em>（调用你现有输入法）</em></div>
+              <div class="note">按住即发，不做任何前置判定</div>
+            </div>
+            <div class="row">
+              <div class="act">松开</div>
+              <div class="res">上屏</div>
+              <div class="note">录音结束，文字落进当前光标</div>
+            </div>
+            <div class="row">
+              <div class="act">总开关</div>
+              <div class="res">托盘 · 暂停 / 恢复</div>
+              <div class="note">玩 FPS、用 CAD 时全局钩子是灾难，随时能关</div>
+            </div>
+          </div>
+          <div class="tip"><span><b>中键不做单击判定。</b>任何「单击 / 长按」二选一都必须先等待，而语音最等不起延迟——回车改挂前进键双击。</span></div>
+        </div>
+
+        <div class="keycol">
+          <div class="keyhead">
+            <svg width="42" height="42" viewBox="0 0 42 42" aria-hidden="true">
+              <rect x="1" y="13" width="40" height="16" rx="8" fill="#E9F1F9" stroke="#185FA5" stroke-width="1.8"/>
+              <path d="M16 21h10M22 17l4 4-4 4" fill="none" stroke="#185FA5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <div><div class="lbl">前进键</div><div class="en">Forward · 标点 · 换行 · 截图</div></div>
+          </div>
+          <div class="rows">
+            <div class="row">
+              <div class="act">单击</div>
+              <div class="res">中文逗号 <em>，</em></div>
+              <div class="note">前进 = 未完待续，立刻打出，零等待</div>
+            </div>
+            <div class="row">
+              <div class="act">双击</div>
+              <div class="res">换行 <em>Shift+Enter</em></div>
+              <div class="note">先退掉那个逗号再换行。裸 Enter 在微信里是「直接发送」，必须避开</div>
+            </div>
+            <div class="row">
+              <div class="act">长按</div>
+              <div class="res">截图</div>
+              <div class="note">调系统 / 微信截图，松开才触发</div>
+            </div>
+          </div>
+          <div class="tip"><span><b>双击的零延迟是怎么来的：</b>第一下已经打出了逗号，第二下先退掉它再换行，所以单击路径完全不用等。前提是「单击动作必须可逆」——这也是截图不能放双击的原因。</span></div>
+        </div>
+
+        <div class="keycol">
+          <div class="keyhead">
+            <svg width="42" height="42" viewBox="0 0 42 42" aria-hidden="true">
+              <rect x="1" y="13" width="40" height="16" rx="8" fill="#E9F1F9" stroke="#185FA5" stroke-width="1.8"/>
+              <path d="M26 21H16M20 17l-4 4 4 4" fill="none" stroke="#185FA5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <div><div class="lbl">后退键</div><div class="en">Back · 删除</div></div>
+          </div>
+          <div class="rows">
+            <div class="row">
+              <div class="act">单击</div>
+              <div class="res">退格<em>（删一字）</em></div>
+              <div class="note">返回 = 回退</div>
+            </div>
+            <div class="row">
+              <div class="act">长按</div>
+              <div class="res">连续删除</div>
+              <div class="note">上限 120 次（约 6 秒），防止压着键删光文档</div>
+            </div>
+          </div>
+          <div class="tip"><span><b>浏览器里它是原生后退。</b>Chromium 的文本光标由渲染进程自绘，Win32 判断不了焦点，不如保住刚需的后退。</span></div>
+        </div>
+      </div>
+
+      <div class="foot"><span>OneHand · 03 / 08</span><span class="num">键位来自真实使用，不是拍脑袋</span></div>
+    </section>
+
+    <!-- ========== 4 差异化 ========== -->
+    <section class="slide">
+      <div class="eyebrow">Positioning · 不造引擎，只造扳机</div>
+      <h2 style="margin-top:14px">别人造识别，<span class="thin">我们只解决「怎么开口」。</span></h2>
+
+      <table>
+        <thead>
+          <tr>
+            <th>维度</th>
+            <th class="mid">Murmur / VoiceCoder</th>
+            <th class="us">OneHand</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>识别引擎</td>
+            <td>自带 Whisper / SenseVoice 模型</td>
+            <td>你当前在用的输入法（搜狗 / 微信）</td>
+          </tr>
+          <tr>
+            <td>配置成本</td>
+            <td>申请 API Key 或下载数百 MB 模型</td>
+            <td>零。装完就能用</td>
+          </tr>
+          <tr>
+            <td>中文准确率</td>
+            <td>取决于通用模型</td>
+            <td>搜狗中文第一梯队，用户已用多年</td>
+          </tr>
+          <tr>
+            <td>隐私路径</td>
+            <td>音频上传 Groq 等第三方</td>
+            <td>音频只走你已授权多年的输入法厂商</td>
+          </tr>
+          <tr>
+            <td>习惯冲突</td>
+            <td>要改变输入方式</td>
+            <td>完全不改变</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="takeaway">用户不会为一个顺手的功能去换输入法、注册 API、<span>再信任一家新公司</span>。</div>
+
+      <div class="foot"><span>OneHand · 04 / 08</span><span class="num">差异化在「入口」，不在「模型」</span></div>
+    </section>
+
+    <!-- ========== 5 边界 ========== -->
+    <section class="slide">
+      <div class="eyebrow">Boundary · 门槛是交互模型，不是「能不能发按键」</div>
+      <h2 style="margin-top:14px">只支持<span class="thin">「按住说话」</span>的输入法。</h2>
+
+      <div class="split">
+        <div>
+          <div class="ime">
+            <span class="dot ok"></span>
+            <span class="name">搜狗拼音</span>
+            <span class="hk">右 Ctrl（按住）</span>
+            <span class="st ok">默认</span>
+          </div>
+          <div class="ime">
+            <span class="dot warn"></span>
+            <span class="name">微信输入法</span>
+            <span class="hk">Ctrl + Win</span>
+            <span class="st warn">可选 · 抢焦点</span>
+          </div>
+          <div class="ime">
+            <span class="dot no"></span>
+            <span class="name">讯飞输入法</span>
+            <span class="hk">F6（点按切换）</span>
+            <span class="st no">排除</span>
+          </div>
+          <div class="ime">
+            <span class="dot no"></span>
+            <span class="name">微软拼音 / 百度</span>
+            <span class="hk">—</span>
+            <span class="st no">不做</span>
+          </div>
+          <div class="callout">
+            <b>讯飞识别质量最好，为什么反而排除？</b><br>
+            它是「点一下开始、再点一下结束」，而且停顿五六秒自动停录。录音被它自己停掉后再按一次，本意是「结束」，实际开了新一段——脚本无法感知「它已经自己停了」。<b>这个在本项目架构里无解。</b>
+          </div>
+          <p class="sub" style="margin-top:16px;font-size:15px;line-height:1.65">什么时候会加回来：讯飞提供「按住说话」模式，<b style="color:var(--ink)">且</b>提供外部可读的录音状态。只满足第一条，仍然会撞上自动停录。</p>
+        </div>
+
+        <div class="panel">
+          <div class="quote">判断不出来的事，<br>就别在热键路径上猜。</div>
+          <p>最初想自动识别当前输入法，四种手段全试过：
+            <code>GetKeyboardLayout</code> 对搜狗和微信返回<span style="color:var(--blue);font-weight:700">同一个 HKL</span>；
+            枚举 22 个顶层窗口找不到任何输入法窗口。</p>
+          <p>根因是现代中文输入法都是 TSF 架构，共享同一键盘布局，旧的 IMM32 手段整体失效。</p>
+          <p style="font-weight:700;color:var(--ink)">结论：不做自动判断，改成托盘显式配置。</p>
+          <div class="facts">
+            <span class="fact">写入 OneHand.ini</span>
+            <span class="fact">重载 / 重装都不丢</span>
+            <span class="fact">菜单带勾选</span>
+            <span class="fact">测试语音触发</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="foot"><span>OneHand · 05 / 08</span><span class="num">宁缺毋滥：半成品的口碑杀伤力 &gt; 功能缺失</span></div>
+    </section>
+
+    <!-- ========== 6 负向清单 ========== -->
+    <section class="slide">
+      <div class="eyebrow">Non-goals · 刻意不做，不是没做完</div>
+      <h2 style="margin-top:14px">砍掉的功能，<span class="thin">比留下的更能说明定位。</span></h2>
+
+      <div class="nope">
+        <ul>
+          <li>
+            <span class="x">✕</span>
+            <div><div class="t">不自带语音引擎</div><div class="d">识别质量完全取决于你的输入法。要 Whisper 级离线识别，用 Murmur 或 Handy。</div></div>
+          </li>
+          <li>
+            <span class="x">✕</span>
+            <div><div class="t">不做标点环 / 手势 / 图层</div><div class="d">搜狗和微信都能口述「句号」「逗号」「换行」。再做一个环，是用代码补输入法的短板，方向错了。</div></div>
+          </li>
+          <li>
+            <span class="x">✕</span>
+            <div><div class="t">不劫持右键</div><div class="d">所有程序右键延迟 200ms+，右键拖拽全废。收益不抵代价。</div></div>
+          </li>
+          <li>
+            <span class="x">✕</span>
+            <div><div class="t">中键不做单击判定</div><div class="d">任何「单击 / 长按」二选一都必须等待，而语音最等不起延迟。回车改挂前进键双击。</div></div>
+          </li>
+          <li>
+            <span class="x">✕</span>
+            <div><div class="t">不接管浏览器后退键</div><div class="d">Chromium / Firefox 的光标由渲染进程自己画，Win32 拿不到 hwndCaret，判断不了焦点在不在输入框。与其做不可靠的探测，不如保住浏览器刚需的原生后退。</div></div>
+          </li>
+        </ul>
+
+        <div class="bigquote">
+          <div class="plabel">Design Principle</div>
+          <div class="q">在拿不到信息的地方<br>堆探测手段，<br><em>是负优化。</em></div>
+          <div class="src">这一条判断砍掉了五个功能：标点环、双击句号、右键劫持、中键单击判定、浏览器后退接管。它们都能做，但每一个都要在关键路径上加等待、加探测，最后换来一个「有时能用」。</div>
+        </div>
+      </div>
+
+      <div class="foot"><span>OneHand · 06 / 08</span><span class="num">docs/DESIGN.md 记录了所有被否掉的方向</span></div>
+    </section>
+
+    <!-- ========== 7 代价与安全 ========== -->
+    <section class="slide">
+      <div class="eyebrow">Trade-offs · 诚实列出来，别装好用</div>
+      <h2 style="margin-top:14px">已知代价，<span class="thin">和它为什么安全。</span></h2>
+
+      <div class="cost">
+        <div style="display:flex;flex-direction:column">
+        <ol>
+          <li>浏览器里，后退键就是后退，不能打退格、不能截图；前进键不受影响。</li>
+          <li>中键按住期间点鼠标 = Ctrl+点击（链接可能开新标签），滚轮 = 缩放。<b>说话时别乱动鼠标</b>，或用 toggle 模式。</li>
+          <li>换行发的是 Shift+Enter，不是裸 Enter。微信 / QQ / 钉钉里裸 Enter 是「直接发送」，语音没说完就发出去是灾难。</li>
+          <li>前进键双击换行会先退掉单击打出的逗号。这是「单击动作必须可逆」的固有代价。</li>
+          <li>长按截图有误触风险：按住前进键超过 500ms 就弹截图框。连换两行请用双击（连点 4 下），别按住不放。</li>
+        </ol>
+        </div>
+
+        <div class="safe">
+          <h4>为什么它不会被当成木马</h4>
+          <ul style="list-style:none">
+            <li>纯 AHK 源码，<b>没有编译成 exe</b>，可以逐行读完再跑</li>
+            <li>不联网。只做一次 ProcessExist 判断微信在不在跑</li>
+            <li>不读剪贴板、不写注册表（只读一次任务栏主题选深浅色图标）</li>
+            <li>不用 UPX 加壳、不做自动更新、不枚举全系统进程</li>
+            <li>托盘图标永远不隐藏——隐藏托盘 + 全局鼠标钩子 = 木马画像</li>
+          </ul>
+          <div class="fin">不编译 = 没有 SmartScreen 拦截，也没有特征码误报。代价：先装 AutoHotkey。</div>
+        </div>
+      </div>
+
+      <div class="foot"><span>OneHand · 07 / 08</span><span class="num">不写「无已知问题」，写清代价</span></div>
+    </section>
+
+    <!-- ========== 8 收尾 ========== -->
+    <section class="slide end">
+      <div class="end-left">
+        <div class="eyebrow">Get started · 三步，五分钟</div>
+        <h2>装完，<em>一只手就够了。</em></h2>
+
+        <div class="steps">
+          <div class="stp">
+            <div class="i">01</div>
+            <div class="c">winget install AutoHotkey.AutoHotkey
+              <small>前置：AutoHotkey v2。也可去 autohotkey.com 下安装包。</small>
+            </div>
+          </div>
+          <div class="stp">
+            <div class="i">02</div>
+            <div class="c">解压仓库
+              <small>不装也行：直接双击 src\Hotkeys.v2.ahk 就是一个可用实例，只是不会开机自启。</small>
+            </div>
+          </div>
+          <div class="stp">
+            <div class="i">03</div>
+            <div class="c">install\setup-startup.bat
+              <small>复制到 %USERPROFILE%\Scripts\、建开机自启、启动。托盘出现蓝色鼠标图标即成功。</small>
+            </div>
+          </div>
+        </div>
+
+        <div style="font-size:26px;font-weight:800;letter-spacing:-.02em;color:#fff;padding-bottom:4px">今天下班前，装一次。</div>
+
+        <div class="tail">
+          <span>OneHand · 08 / 08</span>
+          <span class="mono">MIT · 2026</span>
+        </div>
+      </div>
+
+      <div class="end-right">
+        <div class="asset">
+          <div class="t">一个能跑的作品</div>
+          <div class="d">证明「不改变用户习惯的增强」这条路走得通。</div>
+        </div>
+        <div class="asset">
+          <div class="t">一个能讲的观点</div>
+          <div class="d">打字打断思维、Ctrl 会坏——这两条独立于工具成立。</div>
+        </div>
+        <div class="asset">
+          <div class="t">一套可复用的方法论</div>
+          <div class="d">让用户为新工具改变工作流，是所有 AI 落地项目最难的一关。这是个活案例。</div>
+        </div>
+        <div style="border-top:1px solid rgba(255,255,255,.14);padding-top:22px;font-size:17px;line-height:1.6;color:var(--orange);font-weight:800">
+          工具 → 观点 → 咨询 / 培训
+        </div>
+      </div>
+    </section>
+
+  </div>
+</div>
+
+<div class="hud">
+  <button id="prev" title="上一页 (←)">‹</button>
+  <span class="idx" id="idx">01 / 08</span>
+  <button id="next" title="下一页 (→)">›</button>
+  <button id="fs" title="全屏 (F)">⛶</button>
+</div>
+
+<script>
+(function(){
+  const deck = document.getElementById('deck');
+  const slides = [...deck.querySelectorAll('.slide')];
+  const idxEl = document.getElementById('idx');
+  const barEl = document.getElementById('bar');
+  let i = 0;
+
+  function fit(){
+    const s = Math.min(window.innerWidth / 1280, window.innerHeight / 720);
+    deck.style.transform = 'scale(' + s + ')';
+  }
+
+  function go(n){
+    i = Math.max(0, Math.min(slides.length - 1, n));
+    slides.forEach((s, k) => {
+      s.classList.toggle('active', k === i);
+      s.classList.toggle('past', k < i);
+    });
+    idxEl.textContent = String(i + 1).padStart(2,'0') + ' / ' + String(slides.length).padStart(2,'0');
+    barEl.style.width = ((i + 1) / slides.length * 100) + '%';
+    history.replaceState(null, '', '#' + (i + 1));
+  }
+
+  const next = () => go(i + 1);
+  const prev = () => go(i - 1);
+
+  document.addEventListener('keydown', e => {
+    const k = e.key;
+    if (['ArrowRight','ArrowDown','PageDown',' ','Enter'].includes(k)) { e.preventDefault(); next(); }
+    else if (['ArrowLeft','ArrowUp','PageUp','Backspace'].includes(k)) { e.preventDefault(); prev(); }
+    else if (k === 'Home') { e.preventDefault(); go(0); }
+    else if (k === 'End') { e.preventDefault(); go(slides.length - 1); }
+    else if (k === 'f' || k === 'F') { e.preventDefault(); toggleFs(); }
+  });
+
+  let lock = 0;
+  window.addEventListener('wheel', e => {
+    const now = Date.now();
+    if (now - lock < 500) return;
+    if (Math.abs(e.deltaY) < 12 && Math.abs(e.deltaX) < 12) return;
+    lock = now;
+    (e.deltaY > 0 || e.deltaX > 0) ? next() : prev();
+  }, { passive: true });
+
+  document.getElementById('next').onclick = next;
+  document.getElementById('prev').onclick = prev;
+
+  function toggleFs(){
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(()=>{});
+    else document.exitFullscreen();
+  }
+  document.getElementById('fs').onclick = toggleFs;
+  document.addEventListener('fullscreenchange', () => setTimeout(fit, 60));
+
+  window.addEventListener('resize', fit);
+
+  const start = parseInt(location.hash.replace('#',''), 10);
+  fit();
+  go(Number.isFinite(start) && start > 0 ? start - 1 : 0);
+})();
+</script>
+</body>
+</html>
