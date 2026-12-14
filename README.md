@@ -65,7 +65,7 @@ Windows 小工具。**不换输入法、不配 API、不装模型**——用鼠�
 
 **推荐：下载 exe，双击，完事。**
 
-去 [Releases](https://github.com/guangeai/OneHand/releases) 下 `OneHand-v1.2.exe`（约 1.5MB，**单文件，免安装**），放到任意目录双击即可。
+去 [Releases](https://github.com/guangeai/OneHand/releases) 下 `OneHand-v1.3.0.exe`（约 1.5MB，**单文件，免安装**），放到任意目录双击即可。
 
 - 不需要装 AutoHotkey，运行时已经打进 exe 里了。
 - 第一次运行会弹一次 Windows SmartScreen「Windows 已保护你的电脑」——点「更多信息」→「仍要运行」。这是因为没有代码签名证书，不是有毒。
@@ -105,7 +105,7 @@ winget install AutoHotkey.AutoHotkey
 
 ### 自己编译 exe
 
-双击 `tools\build-exe.bat`。脚本会自动找（或下载）Ahk2Exe 和 AutoHotkey v2 的 base，产出 `dist\OneHand-v1.2.exe` 并打印 SHA256。
+双击 `tools\build-exe.bat`。脚本会自动找（或下载）Ahk2Exe 和 AutoHotkey v2 的 base，产出 `dist\OneHand-v1.3.0.exe` 并打印 SHA256。
 
 **不要开 UPX 压缩**（`/compress 0` 是刻意的）。UPX 是 AutoHotkey 编译产物被杀软报毒的頭号原因，省那 400KB 不值。
 
