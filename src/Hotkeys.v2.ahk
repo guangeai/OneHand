@@ -12,8 +12,8 @@ SendMode "Input"
 ;  路径相对本文件（src\），所以用 ..\assets\。
 ; =============================================================
 ;@Ahk2Exe-SetName OneHand
-;@Ahk2Exe-SetVersion 1.2.0
-;@Ahk2Exe-SetFileVersion 1.2.0.0
+;@Ahk2Exe-SetVersion 1.2.1
+;@Ahk2Exe-SetFileVersion 1.2.1.0
 ;@Ahk2Exe-SetDescription OneHand - 鼠标优先输入
 ;@Ahk2Exe-SetCopyright MIT License
 ;@Ahk2Exe-AddResource ..\assets\icon-light.ico, 10
@@ -116,8 +116,14 @@ VoiceKeyTap  := "^{Space}"        ; 仅 VoiceMode = "toggle" 时使用（左 Ctr
 
 MButtonToEnter := false     ; true = 中键单击发 Shift+Enter（语音启动会延迟 120ms）
 DoubleClickMs  := 350       ; 双击判定窗口（毫秒）。连换两行 = 连点 4 下，节奏要落在这窗口内
-LongPressMs    := 500       ; 前进键长按判定 = 截图。500ms 是刻意按住的门槛，
-                            ; 300ms 太短——手滑或犹豫一下就弹截图框，误触代价高
+TapDelayMs     := 200       ; 单击逗号的延迟输出（毫秒）。用来换「双击时不闪逗号」：
+                            ; 松开后先等这么久再上屏，这期间来了第二次按下就直接换行。
+                            ; 代价是单击的逗号会晚 200ms 出现。调到 350 以上单击明显发木；
+                            ; 调到 80 以下手快也可能双击闪一下——这个值是折中，别再往上加。
+LongPressMs    := 480       ; 前进键长按判定 = 截图，到点就触发（不等松开）。
+                            ; 480ms 是刻意按住的门槛，太短会让手滑、犹豫一下就弹截图框。
+                            ; 不等松开已经比原来快了「松手」那一下，别再降门槛。
+gTapPending    := false     ; 单击的逗号是否还在延迟队列里（还没上屏）
 gPaused        := false     ; 暂停状态。必须定义在所有 #HotIf 之前
 gIconRes       := 0         ; FindIcon 用的图标资源 ID（编译版从 exe 内取图标）
 
@@ -246,33 +252,59 @@ DetectShotBackend() {
 #HotIf !gPaused
 
 ; 前进键(XButton2)：
-;   单击 -> 中文逗号「，」
-;   双击 -> 换行（Shift+Enter；先把单击打出的逗号删掉，所以零副作用）
-;   长按 -> 截图（松开才触发，按住期间不会弹截图框）
+;   单击 -> 中文逗号「，」（延迟 TapDelayMs 才上屏，见下）
+;   双击 -> 换行（Shift+Enter；一个逗号都不会出现）
+;   长按 -> 截图（按住到 LongPressMs 就弹，不等松开）
 ;
 ; 为什么换行放双击、截图放长按：
 ;   换行是高频且经常连发（连换两行 = 连点 4 下），双击天然符合"再来一次"的手感；
 ;   截图是低频且开界面会打断手头的事，长按需要刻意按住，误触率低。
+;
+; 为什么单击要延迟 200ms 才发逗号（v1.3 改动）：
+;   原来松开立刻发，双击时就必然先在屏幕上闪一个「，」再被 Backspace 删掉。
+;   人眼对这个残留很敏感，看起来像手抖。改成松开后等 TapDelayMs：
+;     窗口内来了第二次按下 -> 定时器直接取消，屏幕上从头到尾没有逗号；
+;     窗口过了            -> 正常上屏逗号。
+;   代价写清楚：单击打逗号会晚 200ms 出现。这是唯一能做到「不闪」的办法——
+;   键盘钩子拿不到未来，不延迟就只能在输出之后再撤销。
 XButton2:: {
     static lastPress := 0
-    global DoubleClickMs, LongPressMs
+    global DoubleClickMs, LongPressMs, TapDelayMs, gTapPending
 
     now := A_TickCount
     if (now - lastPress < DoubleClickMs) {
         lastPress := 0
-        Send "{Backspace}"          ; 撤掉第一次单击打出的「，」
+        if gTapPending {
+            ; 逗号还在队列里没上屏 -> 取消，双击全程不出现逗号
+            SetTimer(EmitComma, 0)
+            gTapPending := false
+        } else {
+            ; 点得慢，逗号已经上屏了 -> 只能撤回（这是兜底，不是主路径）
+            Send "{Backspace}"
+        }
         Send "+{Enter}"             ; 双击 -> 换行（不是回车，微信里不会发出去）
         return
     }
     lastPress := now
 
     if KeyWait("XButton2", "T" LongPressMs / 1000) {
-        SendText "，"               ; 单击 -> 中文逗号
+        ; 单击 -> 延后发逗号，给双击留出「反悔」的窗口
+        gTapPending := true
+        SetTimer(EmitComma, -TapDelayMs)
     } else {
         lastPress := 0              ; 长按后清空，避免松开立刻单击被误判成双击
-        KeyWait "XButton2"          ; 先等松开：按住时就弹截图框，键还压着会干扰选区
-        DoShot()                    ; 长按 -> 截图
+        DoShot()                    ; 长按 -> 截图，到点就触发，不等松开
     }
+}
+
+; 单击逗号的定时器回调。用顶层函数 + 全局标志，而不是 XButton2 里的 static：
+; 定时器只能按同一个函数对象取消（SetTimer EmitComma, 0），闭包拿不到。
+EmitComma(*) {
+    global gTapPending
+    if !gTapPending
+        return
+    gTapPending := false
+    SendText "，"
 }
 #HotIf
 
@@ -573,7 +605,7 @@ ShowHelp(*) {
         . "【前进键】标点 + 换行 + 截图，所有应用通用`n"
         . "  单击      逗号「，」`n"
         . "  双击      换行（Shift+Enter，微信里不会误发）`n"
-        . "  长按      截图（按住约半秒，松开才截）`n`n"
+        . "  长按      截图（按住约半秒自动弹，不用等松开）`n`n"
         . "【后退键】删除键`n"
         . "  单击      退格`n"
         . "  长按      连删`n"
