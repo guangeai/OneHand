@@ -12,8 +12,8 @@ SendMode "Input"
 ;  路径相对本文件（src\），所以用 ..\assets\。
 ; =============================================================
 ;@Ahk2Exe-SetName OneHand
-;@Ahk2Exe-SetVersion 1.2.1
-;@Ahk2Exe-SetFileVersion 1.2.1.0
+;@Ahk2Exe-SetVersion 1.3.0
+;@Ahk2Exe-SetFileVersion 1.3.0.0
 ;@Ahk2Exe-SetDescription OneHand - 鼠标优先输入
 ;@Ahk2Exe-SetCopyright MIT License
 ;@Ahk2Exe-AddResource ..\assets\icon-light.ico, 10
@@ -133,6 +133,10 @@ gIconRes       := 0         ; FindIcon 用的图标资源 ID（编译版从 exe 
 ; 用 UTF-8 纯文本而不是 AHK 自带的 IniWrite —— 后者新建文件时会写成 UTF-16，
 ; 用户拿记事本打开是一堆怪字符，出问题时也没法直接贴给我看。
 IniPath := ResolveIniPath()
+
+; 后退键模式（三档，见 ShouldHijackBackButton 上方的说明）。
+; 在这里就赋值：托盘子菜单在 SetupTray 里要读它，晚一步就会读到「未赋值」。
+BrowserBackButton := LoadBackMode()
 
 ; 预置项。只列实测过的值 —— 填错的表现是"按中键毫无反应"，用户会以为软件坏了。
 ; v1 只放 hold 语义的两家。讯飞是 toggle + 自动停录，脚本治不了，已排除。
@@ -458,7 +462,18 @@ SetupTray() {
     global gVoiceMenu
     gVoiceMenu := vm
 
+    ; 后退键子菜单：三种模式的差别是「浏览器/资源管理器里点后退键，删字还是返回」
+    ; 这不是可有可无的选项——它是本工具唯一会跟别人的肌肉记忆打架的地方，
+    ; 必须让用户一秒钟能改，而不是让他改源码。
+    bm := Menu()
+    bm.Add("浏览器也打退格，资源管理器让位(&B)", SetBackMode.Bind("browser"))
+    bm.Add("全系统打退格，含资源管理器(&A)", SetBackMode.Bind("always"))
+    bm.Add("都让位给原生后退(&N)", SetBackMode.Bind("native"))
+    global gBackMenu
+    gBackMenu := bm
+
     A_TrayMenu.Add("语音键(&V)", vm)
+    A_TrayMenu.Add("后退键(&K)", bm)
     A_TrayMenu.Add("测试语音触发(&T)", TestVoiceKey)
     A_TrayMenu.Add()
     A_TrayMenu.Add("暂停 / 恢复(&P)", TogglePause)
@@ -470,6 +485,7 @@ SetupTray() {
     A_TrayMenu.Add("退出(&X)", (*) => ExitApp())
 
     RefreshVoiceMenu()
+    RefreshBackMenu()
     SetTimer(RefreshTrayIcon, 60000)   ; 每分钟检查任务栏主题，变了就换图标
 }
 
@@ -510,8 +526,15 @@ SetVoicePreset(name, *) {
     global gVoicePreset
     ApplyVoicePreset(name)
     gVoicePreset := name
-    SaveVoicePreset(name)
+    SaveSettings()
     RefreshVoiceMenu()
+}
+
+SetBackMode(name, *) {
+    global BrowserBackButton
+    BrowserBackButton := name
+    SaveSettings()
+    RefreshBackMenu()
 }
 
 ; 读写配置用纯文本 key=value，UTF-8。见配置区关于为什么不用 IniWrite 的说明。
@@ -523,14 +546,7 @@ LoadVoicePreset() {
     ; 更重要。代价是没装微信输入法的人按中键会没反应 —— 去托盘「语音键」换一家即可，
     ; 见 README「已知代价」。
     default := "wechat"
-    raw := default
-    try {
-        if FileExist(IniPath) {
-            content := FileRead(IniPath, "UTF-8")
-            if RegExMatch(content, "im)^\s*preset\s*=\s*(\w+)", &m)
-                raw := m[1]
-        }
-    }
+    raw := ReadIniValue("preset", default)
     for pair in VoicePresetList {
         if (pair[1] = raw)
             return raw
@@ -540,15 +556,40 @@ LoadVoicePreset() {
     return default
 }
 
-SaveVoicePreset(name) {
-    global IniPath
+; ini 只有两三个设置项，统一在这里读写。
+; 这里用 "w" 整体重写而不是追加：以前 SaveVoicePreset 只写 preset 一行，
+; 加了 back 之后如果不一起写，改过后退键模式一换输入法就被抹掉。
+SaveSettings() {
+    global IniPath, gVoicePreset, BrowserBackButton
     try {
-        ; 用 UTF-8-RAW：不写 BOM。带 BOM 的话首行 `preset=` 前面的 BOM
-        ; 不是空白字符，LoadVoicePreset 的正则会匹配不到，静默回退默认值。
+        ; 用 UTF-8-RAW：不写 BOM。带 BOM 的话首行 key 前面多了非空白字符，
+        ; ReadIniValue 的 `^\s*key` 匹配不到，会静默回退默认值。
         f := FileOpen(IniPath, "w", "UTF-8-RAW")
-        f.Write("preset=" . name . "`r`n")
+        f.Write("preset=" . gVoicePreset . "`r`n")
+        f.Write("back=" . BrowserBackButton . "`r`n")
         f.Close()
     }
+}
+
+; 读一个 key，没文件/没这一项就返回默认值。读失败一律当默认，不抛。
+ReadIniValue(key, default) {
+    global IniPath
+    try {
+        if FileExist(IniPath) {
+            content := FileRead(IniPath, "UTF-8")
+            if RegExMatch(content, "im)^\s*" key "\s*=\s*(\w+)", &m)
+                return m[1]
+        }
+    }
+    return default
+}
+
+; 后退键模式的白名单归一化：ini 里可能是旧值、手写错值，一律回默认。
+; 用白名单是因为 ShouldHijackBackButton 拿它做字符串比较，错值会让判断静默走错分支。
+LoadBackMode() {
+    static modes := Map("always", 1, "browser", 1, "native", 1)
+    raw := ReadIniValue("back", "browser")
+    return modes.Has(raw) ? raw : "browser"
 }
 
 RefreshVoiceMenu() {
@@ -557,10 +598,49 @@ RefreshVoiceMenu() {
         return
     for pair in VoicePresetList {
         try gVoiceMenu.Uncheck(pair[2])
+        catch
+        {
+        }
         if (pair[1] = gVoicePreset) {
             try gVoiceMenu.Check(pair[2])
+            catch
+            {
+            }
         }
     }
+}
+
+; 勾选状态按「位置」定位，不按文字：
+; Menu.Uncheck("带 (&B) 的中文长名") 会去名字表里查，查不到就抛错，
+; 实测这行会直接把启动挂住（模态错误框），而且 catch 抓不住。
+; 位置是加菜单时的顺序，稳定且不依赖 AHK 怎么处理 & 符号。
+RefreshBackMenu() {
+    global gBackMenu, BrowserBackButton
+    if !gBackMenu
+        return
+    for pair in [["browser", "浏览器也打退格，资源管理器让位(&B)"]
+               , ["always",  "全系统打退格，含资源管理器(&A)"]
+               , ["native",  "都让位给原生后退(&N)"]] {
+        try gBackMenu.Uncheck(pair[2])
+        catch
+        {
+        }
+        if (pair[1] = BrowserBackButton) {
+            try gBackMenu.Check(pair[2])
+            catch
+            {
+            }
+        }
+    }
+}
+
+BackModeLabel() {
+    global BrowserBackButton
+    if (BrowserBackButton = "always")
+        return "全系统打退格（含资源管理器）"
+    if (BrowserBackButton = "native")
+        return "都走原生后退"
+    return "浏览器打退格，资源管理器让位"
 }
 
 ; 托盘图标要跟「任务栏主题」走，不是「应用主题」。
@@ -606,11 +686,12 @@ ShowHelp(*) {
         . "  单击      逗号「，」`n"
         . "  双击      换行（Shift+Enter，微信里不会误发）`n"
         . "  长按      截图（按住约半秒自动弹，不用等松开）`n`n"
-        . "【后退键】删除键`n"
+        . "【后退键】删除键，所有地方含义一致`n"
         . "  单击      退格`n"
         . "  长按      连删`n"
-        . "  浏览器 / 资源管理器里保留原生「后退」，不打退格`n"
-        . "  想一律接管，见 README 的「进阶配置」（要改源码）`n`n"
+        . "  浏览器里也打退格（前进/后退请用鼠标手势，右键拖）`n"
+        . "  资源管理器里默认保留原生「后退」，否则回不了上级目录`n"
+        . "  想改：托盘 -> 后退键 -> 三档任选，立刻生效并记住`n`n"
         . "【中键】按住说话（调用你输入法自己的语音功能）`n"
         . "  换输入法：托盘菜单 -> 语音键 -> 选你的输入法，立刻生效并记住`n"
         . "  支持搜狗拼音、微信输入法（都是按住说话）`n"
@@ -685,7 +766,7 @@ SideButtonForceList := Map(
     "wpp.exe",      1
 )
 
-; 放行名单：这些应用的「后退键」有原生高频用途（浏览器回到上一页、文件管理器向上）。
+; 放行名单：这些应用的「后退键」有原生用途（浏览器回到上一页、文件管理器向上）。
 ;
 ; ⚠️ 为什么这里不做「焦点在输入框就接管」的判断：
 ;    浏览器（Chromium/Edge/Firefox）的文本光标由渲染进程自己画，
@@ -694,10 +775,26 @@ SideButtonForceList := Map(
 ;    COM 调用，会触发 Chromium 懒加载无障碍树（页面变卡），且任一家浏览器
 ;    不配合就静默失效——放在「一按鼠标就出事」的路径上不划算。
 ;
-;    结论：浏览器里保住原生 back，想要接管的自己改 BrowserBackButton。
+; 🔁 v1.4 反转（作者实测一周后改的，初版判断是错的）：
+;    初版把「浏览器里保住原生 back」当成保护刚需。真实体验正好相反：
+;    用惯 OneHand 之后，手指在浏览器输入框里也会去点后退键要求「删一个字」，
+;    结果页面退回去了 —— 这是「同一个键在不同地方含义不同」造成的手感断裂，
+;    比失去原生后退更伤。而重度浏览器用户本来就有鼠标手势右键拖，原生后退是冗余的。
+;    所以默认改成 browser（浏览器接管，资源管理器让位）。
+;
+;    为什么资源管理器还留着原生后退：它没有鼠标手势可替代，且里面几乎没有打字场景，
+;    接管的收益接近 0、代价是「按后退回不了上级目录」。想全接管可以切 always。
 ;
 ; 注意：这个名单只影响「后退键」。前进键是全局输入键，不受这里管辖。
-BrowserBackButton := "native"   ; "native" = 浏览器里后退键走原生 back | "always" = 一律打退格
+;
+; 值已在配置区加载（BrowserBackButton := LoadBackMode()），这里只记录含义：
+;   always  = 一律打退格（含资源管理器）
+;   browser = 浏览器打退格，资源管理器走原生（默认）
+;   native  = 都走原生（v1.3 及以前的默认）
+;
+; ⚠️ 必须在使用它之前赋值。踩过的坑：把赋值留在这里（第 700 行），
+; 而 SetupTray 在第 450 行就去读它 → AHK v2 读未赋值变量直接抛错
+; （不是给空字符串），未捕获就弹模态错误框，表现为「双击没反应/卡住」。
 
 SideButtonPassList := Map(
     "chrome.exe",   1,
@@ -723,6 +820,11 @@ ShouldHijackBackButton() {
     if SideButtonPassList.Has(name) {
         if (BrowserBackButton = "always")
             return true
+        if (BrowserBackButton = "browser") {
+            ; 资源管理器让位（没有手势能替代原生后退），浏览器接管
+            if (name != "explorer.exe")
+                return true
+        }
         ; caret 非 0 才接管。对 Chromium 恒为 0（拿不到），
         ; 但对 IE 内核的老应用和少数自绘应用仍然有效，留着不吃亏。
         return GetCaretHwnd() != 0
@@ -772,7 +874,7 @@ ShowDiag(*) {
         . "`ncaret 句柄：" caret
         . "`n前进键：一律接管（，/ 双击换行 / 长按截图）"
         . "`n后退键：" (back ? "接管（退格 / 连删）" : "放行（原生 back，不打退格）")
-        . "`n浏览器后退键模式：" BrowserBackButton
+        . "`n后退键模式：" BackModeLabel()
         . "`n语音键预设：" gVoicePreset
         . "`n语音触发（" VoiceMode "）：" voice
         . "`n`ncaret 恒为 0 且进程是浏览器时，说明是 Chromium 系"
