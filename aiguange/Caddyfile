@@ -1,0 +1,16 @@
+# aiguange.com - Caddy config (auto HTTPS via Let's Encrypt)
+# Put site files in /var/www/aiguange (index.html + downloads/OneHand-v1.3.1.exe)
+
+aiguange.com {
+    root * /var/www/aiguange
+    encode zstd gzip
+    file_server
+    header {
+        X-Content-Type-Options nosniff
+        Referrer-Policy strict-origin-when-cross-origin
+    }
+}
+
+www.aiguange.com {
+    redir https://aiguange.com{uri} permanent
+}
