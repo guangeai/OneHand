@@ -12,8 +12,8 @@ SendMode "Input"
 ;  路径相对本文件（src\），所以用 ..\assets\。
 ; =============================================================
 ;@Ahk2Exe-SetName OneHand
-;@Ahk2Exe-SetVersion 1.3.2
-;@Ahk2Exe-SetFileVersion 1.3.2.0
+;@Ahk2Exe-SetVersion 1.3.3
+;@Ahk2Exe-SetFileVersion 1.3.3.0
 ;@Ahk2Exe-SetDescription OneHand - 鼠标优先输入
 ;@Ahk2Exe-SetCopyright MIT License
 ;@Ahk2Exe-AddResource ..\assets\icon-light.ico, 10
@@ -220,7 +220,7 @@ CloseLegacyScript("WeChatVoice.ahk")
 ; 都可能正跑着。启动新实例时顺手把它们请出去，避免升级后仍有两个图标。
 CloseLegacyScript("OneHand")
 
-; ---- 首次运行：先让用户确认「它在你机器上真的能用」，再问开机自启 ----
+; ---- 首次运行：选输入法 -> 确认「它在你机器上真的能用」-> 问开机自启 ----
 ; 放在最后，因为前面失败的话不该进入引导。
 FirstRunCheck()
 
@@ -467,13 +467,25 @@ FirstRunCheck() {
             return
     }
 
+    ; 第 1 步：让用户点选自己在用的输入法。
+    ; 以前靠猜默认值（微信输入法），搜狗用户装完按中键毫无反应，以为软件坏了。
+    ; 选完立即生效并写进 ini，不等用户去找托盘菜单。
+    choice := PickInputMethod()
+    if (choice = "sogou" || choice = "wechat") {
+        SetVoicePreset(choice)
+    } else if (choice = "none") {
+        ShowUnsupportedIME()
+    }
+    ; 直接关窗则保持现有预设，验证步骤照走。
+
+    ; 第 2 步：行为验证 —— 让用户自己按一下、自己回答（对任何输入法都成立）
     msg := "OneHand 已经启动了，右下角托盘会出现一个鼠标图标。`n`n"
         . "先花 20 秒确认它在你机器上能用：`n`n"
         . "  1. 打开记事本，把光标点进输入区`n"
         . "  2. 按住鼠标中键不放，说一句话，松手`n`n"
         . "出现语音输入框、文字上屏了吗？"
     ; 是 = 能用，进入自启询问；否 = 给排查
-    if (MsgBox(msg, "OneHand 首次运行", "YesNo Icon") = "Yes") {
+    if (MsgBox(msg, "OneHand 首次运行 · 第 2 步 / 共 2 步", "YesNo Icon") = "Yes") {
         AskAutoStart()
     } else {
         Troubleshoot()
@@ -482,6 +494,77 @@ FirstRunCheck() {
     ; v2 顺序是 (值, 类型, 键路径, 值名)。以前写反了被 try 吞掉，
     ; 导致 FirstRun 从来没落盘 —— 每次启动都在重弹「首次运行」引导。
     try RegWrite(1, "REG_DWORD", REG_ROOT, "FirstRun")
+}
+
+; 首次运行第 1 步：点选输入法。
+; 用按钮而不是单选+确定：一次点击就定，少一步。
+; 返回 "wechat" / "sogou" / "none"；直接关窗返回 ""。
+PickInputMethod() {
+    global gPickResult
+    gPickResult := ""
+
+    dlg := Gui("-MinimizeBox -MaximizeBox +AlwaysOnTop", "OneHand 首次运行 · 第 1 步 / 共 2 步")
+    dlg.MarginX := 24
+    dlg.MarginY := 18
+    dlg.SetFont("s10", "Microsoft YaHei UI")
+
+    dlg.Add("Text", "w440", "先选一下你在用的输入法：")
+    dlg.Add("Text", "w440 y+8 c505050", "OneHand 自己不识别语音，它只是替你去按输入法的语音键。")
+    dlg.Add("Text", "w440 y+2 c505050", "选错的话，按中键不会有任何反应。")
+
+    btnSogou  := dlg.Add("Button", "w440 h40 y+16", "搜狗拼音（按住右 Ctrl 说话）")
+    btnWechat := dlg.Add("Button", "w440 h40 y+8", "微信输入法（按住 Ctrl+Win 说话）")
+    btnNone   := dlg.Add("Button", "w440 h32 y+12", "都不是（讯飞 / 微软拼音 / 百度……）")
+    dlg.Add("Text", "w440 y+14 c808080", "以后也能在托盘右键 → 语音键 里随时改。")
+
+    btnSogou.OnEvent("Click",  (*) => PickChoose(dlg, "sogou"))
+    btnWechat.OnEvent("Click", (*) => PickChoose(dlg, "wechat"))
+    btnNone.OnEvent("Click",   (*) => PickChoose(dlg, "none"))
+    dlg.OnEvent("Close",  (*) => PickChoose(dlg, ""))
+    dlg.OnEvent("Escape", (*) => PickChoose(dlg, ""))
+
+    hwnd := dlg.Hwnd
+    dlg.Show("AutoSize Center")
+    WinWaitClose("ahk_id " hwnd)
+    return gPickResult
+}
+
+PickChoose(dlg, choice) {
+    global gPickResult
+    gPickResult := choice
+    try dlg.Destroy()
+}
+
+; 用户点了「都不是」：说清楚为什么不支持，别让人以为是安装失败。
+ShowUnsupportedIME() {
+    dlg := Gui("-MinimizeBox -MaximizeBox +AlwaysOnTop", "OneHand · 暂不支持这个输入法")
+    dlg.MarginX := 24
+    dlg.MarginY := 18
+    dlg.SetFont("s10", "Microsoft YaHei UI")
+
+    dlg.Add("Text", "w460", "OneHand 现在只接得住「按住说话」的输入法：搜狗拼音、微信输入法。")
+    dlg.Add("Text", "w460 y+8 c404040", "· 讯飞：点一下开始、再点一下结束，还会自动停录，接不上。")
+    dlg.Add("Text", "w460 y+2 c404040", "· 微软拼音 / 百度：没有可用的语音快捷键。")
+    dlg.Add("Text", "w460 y+10", "装好搜狗或微信输入法之后，在托盘右键 → 语音键 里选一下就能用。")
+
+    btnSogou  := dlg.Add("Button", "w220 h36 y+14", "打开搜狗输入法官网")
+    btnWechat := dlg.Add("Button", "w220 h36 x+20 yp", "打开微信输入法官网")
+    btnOk     := dlg.Add("Button", "w460 h34 y+12", "知道了")
+
+    btnSogou.OnEvent("Click",  UrlAndClose.Bind("https://pinyin.sogou.com/", dlg))
+    btnWechat.OnEvent("Click", UrlAndClose.Bind("https://z.weixin.qq.com/", dlg))
+    btnOk.OnEvent("Click",     (*) => dlg.Destroy())
+    dlg.OnEvent("Close",  (*) => dlg.Destroy())
+    dlg.OnEvent("Escape", (*) => dlg.Destroy())
+
+    hwnd := dlg.Hwnd
+    dlg.Show("AutoSize Center")
+    WinWaitClose("ahk_id " hwnd)
+}
+
+UrlAndClose(url, dlg, *) {
+    Run url
+    try dlg.Destroy()
 }
 
 AskAutoStart() {
@@ -510,14 +593,13 @@ Troubleshoot() {
     global gVoicePreset
     tip := "按中键没反应，九成是这两个原因，按顺序试：`n`n"
         . "① 语音键选错了（最常见）`n"
-        . "   程序默认发给「微信输入法」的 Ctrl+Win。`n"
-        . "   如果你用的是搜狗：托盘右键 → 语音键 → 选「搜狗拼音（右 Ctrl）」。`n"
-        . "   当前预设：" gVoicePreset "`n`n"
+        . "   当前预设：" gVoicePreset "`n"
+        . "   托盘右键 → 语音键 → 选你实际在用的那家（搜狗：右 Ctrl；微信：Ctrl+Win）。`n`n"
         . "② 压根没装支持语音的输入法`n"
         . "   OneHand 自己不识别声音，它只是替你去按输入法的语音键。`n"
         . "   需要先装搜狗拼音或微信输入法。`n`n"
         . "改完再按一次中键。托盘右键 → 测试语音触发，可以不按中键直接验证当前配置。"
-    if (MsgBox(tip "`n`n要现在打开输入法下载页吗？", "没反应怎么办", "YesNo Icon") = "Yes")
+    if (MsgBox(tip "`n`n要现在打开搜狗输入法官网吗？", "没反应怎么办", "YesNo Icon") = "Yes")
         Run "https://pinyin.sogou.com/"
 }
 

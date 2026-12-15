@@ -324,13 +324,13 @@
             <span class="pill">Windows</span>
             <span class="pill">AutoHotkey v2</span>
             <span class="pill">效率工具</span>
-            <span class="pill">v1.3.2</span>
+            <span class="pill">v1.3.3</span>
           </div>
           <div class="work-actions">
-            <a class="btn btn-dark" href="/downloads/OneHand-v1.3.2.exe" download>下载 OneHand.exe · 1.5MB</a>
+            <a class="btn btn-dark" id="dl-onehand" href="/downloads/OneHand-v1.3.3.exe" download>下载 OneHand.exe · 1.5MB</a>
             <a class="text-link" href="https://github.com/guangeai/OneHand" target="_blank" rel="noopener">GitHub 仓库 ↗</a>
           </div>
-          <p class="fineprint">请在电脑上打开；手机下载不了 exe。首次运行若出现「Windows 已保护你的电脑」，是未购买代码签名证书的正常提示——点「更多信息」→「仍要运行」（部分系统直接显示「仍要运行」）。不是病毒，源码在 GitHub 可查。</p>
+          <p class="fineprint">请在电脑上打开；手机下载不了 exe。第一次启动会先让你点选在用的输入法（搜狗拼音 / 微信输入法），再让你按一下中键确认能用。首次运行若出现「Windows 已保护你的电脑」，是未购买代码签名证书的正常提示——点「更多信息」→「仍要运行」（部分系统直接显示「仍要运行」）。不是病毒，源码在 GitHub 可查。</p>
         </div>
 
         <div class="work-visual" aria-hidden="true">
@@ -383,6 +383,55 @@
     </div>
   </div>
 </footer>
+
+<!-- 手机端点下载：不把 exe 丢给手机，而是讲清楚 + 给出下一步 -->
+<style>
+  .dl-modal{position:fixed;inset:0;z-index:100;display:none;align-items:center;justify-content:center;padding:24px;background:rgba(13,22,32,.72)}
+  .dl-modal.open{display:flex}
+  .dl-card{width:100%;max-width:420px;background:var(--surface);color:var(--ink);border-radius:16px;padding:26px 24px;box-shadow:0 24px 60px rgba(0,0,0,.4)}
+  .dl-card h3{font-size:19px;line-height:1.4;margin-bottom:10px}
+  .dl-card p{font-size:15px;color:var(--ink-soft);margin-bottom:8px}
+  .dl-card ol{font-size:15px;color:var(--ink-soft);margin:4px 0 14px 1.3em}
+  .dl-card li{margin-bottom:6px}
+  .dl-card b{color:var(--ink)}
+  .dl-card .btn{margin-top:6px}
+</style>
+<div class="dl-modal" id="dl-modal" role="dialog" aria-modal="true" aria-labelledby="dl-modal-title">
+  <div class="dl-card">
+    <h3 id="dl-modal-title">OneHand 是 Windows 电脑工具</h3>
+    <p>手机装不了 exe。请到电脑上再下载：</p>
+    <ol>
+      <li>点右上角「…」→ <b>复制链接</b></li>
+      <li>在<b>电脑浏览器</b>打开 <b>aiguange.com</b></li>
+      <li>点「下载 OneHand.exe」</li>
+    </ol>
+    <p>现在先收藏这条消息，回到电脑上再弄。</p>
+    <button type="button" class="btn btn-dark" id="dl-modal-close">知道了</button>
+  </div>
+</div>
+<script>
+(function(){
+  var dl = document.getElementById('dl-onehand');
+  var modal = document.getElementById('dl-modal');
+  var closeBtn = document.getElementById('dl-modal-close');
+  if (!dl || !modal || !closeBtn) return;
+  function isMobile(){
+    var ua = navigator.userAgent || '';
+    // 注意：不能单凭 MicroMessenger 判断 —— Windows 版微信内置浏览器 UA 也带它
+    return /Android|iPhone|iPad|iPod|Mobile/i.test(ua) ||
+           (navigator.maxTouchPoints > 1 && /Macintosh/i.test(ua));
+  }
+  dl.addEventListener('click', function(e){
+    if (isMobile()) {
+      e.preventDefault();
+      modal.classList.add('open');
+    }
+  });
+  closeBtn.addEventListener('click', function(){ modal.classList.remove('open'); });
+  modal.addEventListener('click', function(e){ if (e.target === modal) modal.classList.remove('open'); });
+  document.addEventListener('keydown', function(e){ if (e.key === 'Escape') modal.classList.remove('open'); });
+})();
+</script>
 
 </body>
 </html>
