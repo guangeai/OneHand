@@ -12,8 +12,8 @@ SendMode "Input"
 ;  路径相对本文件（src\），所以用 ..\assets\。
 ; =============================================================
 ;@Ahk2Exe-SetName OneHand
-;@Ahk2Exe-SetVersion 1.3.0
-;@Ahk2Exe-SetFileVersion 1.3.0.0
+;@Ahk2Exe-SetVersion 1.3.1
+;@Ahk2Exe-SetFileVersion 1.3.1.0
 ;@Ahk2Exe-SetDescription OneHand - 鼠标优先输入
 ;@Ahk2Exe-SetCopyright MIT License
 ;@Ahk2Exe-AddResource ..\assets\icon-light.ico, 10
@@ -92,6 +92,21 @@ SendMode "Input"
 ;
 ; 为什么选 a 不选 b：Ctrl+Space 是 Windows 历史悠久的「切换输入法」热键，
 ; 容易和系统行为撞车；右 Ctrl 单键没这个包袱，也不需要组合键的时间判定。
+
+; ---- 单实例（跨路径、跨版本）：同一会话只允许一个 OneHand ----
+; #SingleInstance Force 只认「同一个脚本路径」：同一份 exe 拷到两个目录
+; （比如 dist\ 和 Downloads\）各双击一次，AHK 会当两个脚本，两个都跑 ->
+; 托盘冒出两个图标、两套热键抢同一组键。所以再用系统命名互斥体兜一道：
+; 不管 exe 放哪、是 exe 还是脚本版，同一会话只活一个。
+; 抢到的继续启动；没抢到的提示一句就退出，不抢热键。
+hSingle := DllCall("CreateMutexW", "Ptr", 0, "Int", 0, "Str", "Local\OneHand_SingleInstance", "Ptr")
+if (!hSingle || A_LastError = 183) {   ; 183 = ERROR_ALREADY_EXISTS
+    ToolTip "OneHand 已经在运行了，看右下角托盘。"
+    Sleep 1800
+    ToolTip
+    ExitApp
+}
+
 VoiceMode    := "hold"
 VoiceKeyDown := "{RCtrl down}"    ; 按住右 Ctrl 说话
 VoiceKeyUp   := "{RCtrl up}"      ; 必须和上面成对（左 Ctrl 就都写 L）
@@ -160,10 +175,13 @@ ApplyVoicePreset(gVoicePreset)
 ; ---- 托盘图标与菜单 ----
 SetupTray()
 
-; ---- 收编旧脚本实例 ----
+; ---- 收编旧脚本 / 旧版本实例 ----
 ; 改名遗留：老版本叫 VibeMouse.ahk，不关掉会和新实例同时挂钩，打两个逗号
 CloseLegacyScript("VibeMouse.ahk")
 CloseLegacyScript("WeChatVoice.ahk")
+; 旧版（< 1.3.1）没有互斥体：同名的 exe 旧副本、安装脚本版 OneHand.ahk
+; 都可能正跑着。启动新实例时顺手把它们请出去，避免升级后仍有两个图标。
+CloseLegacyScript("OneHand")
 
 ; ---- 首次运行：先让用户确认「它在你机器上真的能用」，再问开机自启 ----
 ; 放在最后，因为前面失败的话不该进入引导。
@@ -913,9 +931,14 @@ TestVoiceKey(*) {
 
 CloseLegacyScript(scriptName) {
     DetectHiddenWindows true
+    self := DllCall("GetCurrentProcessId", "UInt")
     for hwnd in WinGetList("ahk_class AutoHotkey") {
+        ; 按 PID 排除自己。不能拿「标题里含不含 A_ScriptName」来判：
+        ; 编译版隐藏主窗口的标题不一定等于 exe 全名，误判会把自己关掉。
+        if (WinGetPID("ahk_id " hwnd) = self)
+            continue
         title := WinGetTitle("ahk_id " hwnd)
-        if (InStr(title, scriptName) && !InStr(title, A_ScriptName)) {
+        if InStr(title, scriptName) {
             PostMessage 0x111, 65405, , , "ahk_id " hwnd
             Sleep 200
         }
