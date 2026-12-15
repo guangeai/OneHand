@@ -1,5 +1,5 @@
 # aiguange.com - Caddy config (auto HTTPS via Let's Encrypt)
-# Put site files in /var/www/aiguange (index.html + downloads/OneHand-v1.3.1.exe)
+# Put site files in /var/www/aiguange (index.html + downloads/OneHand-v1.3.2.exe)
 
 aiguange.com {
     root * /var/www/aiguange

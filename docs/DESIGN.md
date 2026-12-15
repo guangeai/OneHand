@@ -411,6 +411,23 @@ UIA 查询在部分应用上有百毫秒级延迟。若每次鼠标事件都查�
 **否决的修法**：按进程名查杀（`ProcessClose("OneHand.exe")`）——带版本号的文件名不固定，还会把「枚举全系统进程」这种杀软高危动作引进来。
 **采用的修法**：`CreateMutexW` 命名互斥体 `Local\OneHand_SingleInstance`，`A_LastError = 183` 说明已有实例，提示后退场。跨路径、跨版本（exe / 脚本版）都只活一个。升级自旧版（< 1.3.1，没有互斥体）时，用已有的 `CloseLegacyScript("OneHand")` 按 AHK 隐藏主窗口请旧实例退出；自排除改成按 PID，不再靠「标题含不含 A_ScriptName」——编译版隐藏主窗口的标题不一定等于 exe 全名，误判会把自己关掉。
 
+### 10. 开机自启/首次运行写注册表全部静默失败 ★★★★★（v1.3.2 已解决）
+
+**症状**：装完自启，界面弹「已设置开机自启」，重启后没启动；任务管理器启动页没有 OneHand；每次双击还重新走一遍「首次运行」引导。
+
+**根因（两层，叠在一起）**：
+
+1. **`RegWrite` 参数顺序写错**：AHK v2 的顺序是 **`(值, 类型, 键路径, 值名)`**，不是 v1 的 `(类型, 键, 值名, 值)`。v1.3.1 及以前写成 `RegWrite cmd, REG_RUN, "OneHand"` / `RegWrite 1, REG_ROOT, "FirstRun"`，第 2 参给了键路径 → 抛 `Parameter #2 of RegWrite is invalid`，外面套 `try` 又吞了。
+2. **全局变量晚于使用赋值**：`REG_ROOT/REG_RUN` 定义在文件第 390 行附近，而 `FirstRunCheck()` 在第 188 行就被调用；首次运行引导进入 `SetAutoStart` 时这两个变量还没赋值，AHK v2 读未赋值全局变量直接抛错——同样被 `try` 吞掉。同一类问题还有 `SideButtonForceList/PassList`：`#HotIf` 条件在首次运行 MsgBox 弹着时任一按键就会求值，表在 800 行后才赋值 → 弹「未赋值的全局变量」模态错误框（键盘自动化测试时实测踩到，鼠标点掉对话框不会触发）。
+
+**修法**：
+- 两处 `RegWrite` 改成正确顺序；`SetAutoStart` 返回布尔值，写完 **回读核对**（防安全软件静默改回）。
+- `REG_ROOT/REG_RUN`、两张侧键表全部挪到初始化区（`SetupTray()` / `FirstRunCheck()` 之前）赋值。
+- `AskAutoStart` 失败时明确弹窗说原因，不再谎报成功。
+- 托盘菜单加「开机自启：开/关」项，随时可切换（`ToggleAutoStart` 成功后重建菜单刷新文案）。
+- 端到端实测（v1.3.2）：首次引导走完 → 注册表 `HKCU\Software\OneHand\FirstRun=1`、`HKCU\...\Run\OneHand="D:\...\dist\OneHand-v1.3.2.exe"`，界面弹「已设置开机自启」。
+- 教训：**凡是写系统状态（注册表/文件/自启），try 不能吞掉失败后还弹成功**；初始化顺序上，所有会被弹窗期间事件/回调读到的全局量都要在使用前赋值。
+
 ---
 
 ## 七、架构

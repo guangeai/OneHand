@@ -11,7 +11,7 @@ echo.
 set "COMPILER=tools\compiler\Ahk2Exe.exe"
 set "SCRIPT=src\Hotkeys.v2.ahk"
 set "OUTDIR=dist"
-set "OUTNAME=OneHand-v1.3.1.exe"
+set "OUTNAME=OneHand-v1.3.2.exe"
 
 if not exist "%SCRIPT%" (
   echo [ERROR] script not found: %SCRIPT%

@@ -12,8 +12,8 @@ SendMode "Input"
 ;  路径相对本文件（src\），所以用 ..\assets\。
 ; =============================================================
 ;@Ahk2Exe-SetName OneHand
-;@Ahk2Exe-SetVersion 1.3.1
-;@Ahk2Exe-SetFileVersion 1.3.1.0
+;@Ahk2Exe-SetVersion 1.3.2
+;@Ahk2Exe-SetFileVersion 1.3.2.0
 ;@Ahk2Exe-SetDescription OneHand - 鼠标优先输入
 ;@Ahk2Exe-SetCopyright MIT License
 ;@Ahk2Exe-AddResource ..\assets\icon-light.ico, 10
@@ -171,6 +171,43 @@ SrcVoiceTap  := VoiceKeyTap
 gVoiceMenu := ""
 gVoicePreset := LoadVoicePreset()
 ApplyVoicePreset(gVoicePreset)
+
+; ---- 注册表路径：必须在任何弹窗/热键条件求值之前赋值 ----
+; 首次运行引导里的 SetAutoStart / FirstRunCheck、托盘菜单的 IsAutoStartOn 都要读。
+; 以前定义在后面（FirstRunCheck 调用之后），未赋值抛错被 try 吞掉——自启因此写不进去。
+REG_ROOT := "HKCU\Software\OneHand"
+REG_RUN  := "HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
+
+; ---- 侧键两张表：必须在任何弹窗/热键条件求值之前赋值 ----
+; #HotIf 的条件会在「首次运行」MsgBox 弹着时、任何键盘事件进来就求值。
+; 表如果放在后面（原第 800 行附近），此时还没执行到 -> AHK v2 对未赋值全局变量
+; 直接抛错，弹模态错误框（v1.3.2 实测：首次引导里按一下回车就炸）。
+; ⚠️ Map 的键区分大小写，这里全部小写，比较前把进程名也转小写。
+SideButtonForceList := Map(
+    "code.exe",       1,
+    "code - insiders.exe", 1,
+    "wechat.exe",     1,
+    "weixin.exe",     1,
+    "wechatappex.exe", 1,
+    "typora.exe",     1,
+    "winword.exe",    1,
+    "notepad.exe",    1,
+    "obsidian.exe",   1,
+    "wps.exe",        1,
+    "et.exe",         1,
+    "wpp.exe",        1
+)
+
+; 放行名单：这些应用的「后退键」有原生用途（浏览器回到上一页、文件管理器向上）。
+SideButtonPassList := Map(
+    "chrome.exe",   1,
+    "msedge.exe",   1,
+    "firefox.exe",  1,
+    "360se.exe",    1,
+    "360chrome.exe", 1,
+    "qqbrowser.exe", 1,
+    "explorer.exe", 1
+)
 
 ; ---- 托盘图标与菜单 ----
 SetupTray()
@@ -353,8 +390,9 @@ XButton1:: {
 ; ---- 配置与注册表 ----
 ; 本机状态（首次运行标记、开机自启）放注册表，不塞进 ini：
 ; ini 是「用户偏好」，会被 SaveVoicePreset 整体重写，混进去迟早被抹掉。
-REG_ROOT := "HKCU\Software\OneHand"
-REG_RUN  := "HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
+; ⚠️ REG_ROOT / REG_RUN 已挪到上方初始化区赋值——首次运行弹窗和托盘菜单
+;    都会在顶层代码执行到此处之前就读它们；留在这里会抛「未赋值的全局变量」，
+;    又被 try 吞掉，表现就是自启永远写不进去。
 
 ResolveIniPath() {
     localIni := A_ScriptDir "\OneHand.ini"
@@ -389,10 +427,22 @@ SetAutoStart(enable) {
         cmd := A_IsCompiled
             ? '"' A_ScriptFullPath '"'
             : '"' A_AhkPath '" "' A_ScriptFullPath '"'
-        try RegWrite cmd, REG_RUN, "OneHand"
-    } else {
-        try RegDelete REG_RUN, "OneHand"
+        ; ⚠️ AHK v2 的 RegWrite 顺序是 (值, 类型, 键路径, 值名)，不是 v1 的 (类型, 键, 值名, 值)。
+        ;    v1.3.1 及以前全写成了 RegWrite cmd, REG_RUN, "OneHand"，
+        ;    每次抛「Parameter #2 is invalid」又被 try 吞掉 —— 界面报"已设置"，
+        ;    实际 Run 键压根没写进去。教训：写失败必须让调用方知道，并且回读确认。
+        try RegWrite(cmd, "REG_SZ", REG_RUN, "OneHand")
+        catch
+            return false
+        ; 回读确认：安全软件可能不抛错，但把值改回去/删掉
+        try {
+            return RegRead(REG_RUN, "OneHand", "") = cmd
+        } catch {
+            return false
+        }
     }
+    try RegDelete REG_RUN, "OneHand"
+    return !IsAutoStartOn()
 }
 
 IsAutoStartOn() {
@@ -429,22 +479,30 @@ FirstRunCheck() {
         Troubleshoot()
     }
 
-    try RegWrite 1, REG_ROOT, "FirstRun"
+    ; v2 顺序是 (值, 类型, 键路径, 值名)。以前写反了被 try 吞掉，
+    ; 导致 FirstRun 从来没落盘 —— 每次启动都在重弹「首次运行」引导。
+    try RegWrite(1, "REG_DWORD", REG_ROOT, "FirstRun")
 }
 
 AskAutoStart() {
     msg := "要让它开机自动启动吗？`n`n"
         . "建议选「是」：这东西忘了开就等于没装。`n"
-        . "以后随时可以在托盘右键退出，或者重新运行一次本程序改回来。"
+        . "以后随时可以在托盘右键 →「开机自启」里开关。"
     if (MsgBox(msg, "OneHand 开机自启", "YesNo Icon") = "Yes") {
-        SetAutoStart(true)
-        MsgBox "已设置开机自启。`n`n"
-            . "用鼠标：中键按住说话、前进键打标点/换行/截图、后退键删除。`n"
-            . "托盘右键 → 使用说明，有完整键盘位。",
-            "OneHand", "Icon"
+        if SetAutoStart(true) {
+            MsgBox "已设置开机自启。`n`n"
+                . "用鼠标：中键按住说话、前进键打标点/换行/截图、后退键删除。`n"
+                . "托盘右键 → 使用说明，有完整键盘位。",
+                "OneHand", "Icon"
+        } else {
+            MsgBox "开机自启没写进去——启动项被拒绝或被安全软件拦了。`n`n"
+                . "可以稍后在托盘右键 →「开机自启」再试一次。`n"
+                . "还不行就检查安全软件的启动项保护，或手动把这个程序放进 shell:startup 文件夹。",
+                "OneHand", "Icon"
+        }
     } else {
         SetAutoStart(false)
-        MsgBox "好的，不自启。下次手动双击它就行。", "OneHand", "Icon"
+        MsgBox "好的，不自启。下次手动双击它就行（之后也能在托盘右键 →「开机自启」里打开）。", "OneHand", "Icon"
     }
 }
 
@@ -466,7 +524,7 @@ Troubleshoot() {
 ; ---- 托盘 ----
 
 SetupTray() {
-    ico := FindIcon()
+    ico := FindIcon(gPaused)
     if (ico != "")
         try TraySetIcon(ico, gIconRes)
     A_IconTip := "OneHand - 鼠标优先输入"
@@ -495,6 +553,7 @@ SetupTray() {
     A_TrayMenu.Add("测试语音触发(&T)", TestVoiceKey)
     A_TrayMenu.Add()
     A_TrayMenu.Add("暂停 / 恢复(&P)", TogglePause)
+    A_TrayMenu.Add((IsAutoStartOn() ? "开机自启(&S)：开（点此关闭）" : "开机自启(&S)：关（点此开启）"), ToggleAutoStart)
     A_TrayMenu.Add("编辑配置(&C)", (*) => Edit())
     A_TrayMenu.Add("重载(&R)", (*) => Reload())
     A_TrayMenu.Add("使用说明(&H)", ShowHelp)
@@ -698,6 +757,15 @@ TogglePause(*) {
     A_IconTip := gPaused ? "OneHand（已暂停）" : "OneHand - 鼠标优先输入"
 }
 
+ToggleAutoStart(*) {
+    on := !IsAutoStartOn()
+    if SetAutoStart(on) {
+        SetupTray()   ; 重建托盘菜单，刷新「开机自启：开/关」文字
+    } else {
+        MsgBox "开机自启设置失败。`n`n可能是安全软件拦截了启动项写入（注册表 HKCU 的 Run 项）。", "OneHand", "Icon"
+    }
+}
+
 ShowHelp(*) {
     txt := "OneHand — 鼠标优先输入`n`n"
         . "【前进键】标点 + 换行 + 截图，所有应用通用`n"
@@ -769,20 +837,7 @@ FindIcon(paused := false) {
 
 ; 强制接管：这些是 Electron / 自绘光标的应用，拿不到系统 caret，
 ; 但用户明确要在里面输入。
-SideButtonForceList := Map(
-    "code.exe",     1,
-    "code - insiders.exe", 1,
-    "wechat.exe",   1,
-    "weixin.exe",   1,
-    "wechatappex.exe", 1,
-    "typora.exe",   1,
-    "winword.exe",  1,
-    "notepad.exe",  1,
-    "obsidian.exe", 1,
-    "wps.exe",      1,
-    "et.exe",       1,
-    "wpp.exe",      1
-)
+; ⚠️ 表已挪到上方初始化区（SetupTray 之前）赋值，原因见那儿。
 
 ; 放行名单：这些应用的「后退键」有原生用途（浏览器回到上一页、文件管理器向上）。
 ;
@@ -810,19 +865,9 @@ SideButtonForceList := Map(
 ;   browser = 浏览器打退格，资源管理器走原生（默认）
 ;   native  = 都走原生（v1.3 及以前的默认）
 ;
-; ⚠️ 必须在使用它之前赋值。踩过的坑：把赋值留在这里（第 700 行），
-; 而 SetupTray 在第 450 行就去读它 → AHK v2 读未赋值变量直接抛错
-; （不是给空字符串），未捕获就弹模态错误框，表现为「双击没反应/卡住」。
-
-SideButtonPassList := Map(
-    "chrome.exe",   1,
-    "msedge.exe",   1,
-    "firefox.exe",  1,
-    "360se.exe",    1,
-    "360chrome.exe", 1,
-    "qqbrowser.exe", 1,
-    "explorer.exe", 1
-)
+; ⚠️ 表已挪到上方初始化区（SetupTray 之前）赋值：踩过的坑——
+; #HotIf 条件在启动弹窗期间的任一按键事件就会求值，晚赋值 AHK v2 直接抛
+; 「未赋值的全局变量」模态错误框（不是给空字符串），表现为卡住/报错。
 
 ShouldHijackBackButton() {
     global SideButtonForceList, SideButtonPassList, BrowserBackButton
